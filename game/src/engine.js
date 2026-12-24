@@ -1,0 +1,293 @@
+// Mochi Post — DOM-free engine: wind, traversal modes, routes, quests.
+// All numbers shown in the HUD/README are derived from the data below.
+
+export const WORLD = { w: 2100, h: 1350 };
+
+export const ZONES = [
+  { id: "westwind", name: "Westwind Isles" },
+  { id: "lantern", name: "Lantern Reach" },
+];
+
+// Six functional landmarks. `fn` is implemented in interact()/deliver().
+export const LANDMARKS = [
+  { id: "post", name: "Mochi Post Office", x: 330, y: 690, zone: "westwind", fn: "pick up parcels" },
+  { id: "windmill", name: "Windmill Hill", x: 560, y: 285, zone: "westwind", fn: "turn the wind" },
+  { id: "bell", name: "Bell Tower", x: 1045, y: 600, zone: "lantern", fn: "ring to open the shortcut" },
+  { id: "lighthouse", name: "Lantern Lighthouse", x: 1685, y: 405, zone: "lantern", fn: "light reveals routes" },
+  { id: "gate", name: "Sun Gate", x: 985, y: 1085, zone: "westwind", fn: "gather festival ribbons" },
+  { id: "falls", name: "Waterfall Isle", x: 1620, y: 1010, zone: "lantern", fn: "gather mist melons" },
+];
+
+// Islands are ellipses; land test is analytic so tests and renderer agree.
+export const ISLANDS = [
+  { id: "home", cx: 360, cy: 700, rx: 282, ry: 208, zone: "westwind" },
+  { id: "mill", cx: 560, cy: 310, rx: 248, ry: 168, zone: "westwind" },
+  { id: "bell", cx: 1050, cy: 650, rx: 298, ry: 216, zone: "lantern" },
+  { id: "light", cx: 1680, cy: 425, rx: 266, ry: 184, zone: "lantern" },
+  { id: "falls", cx: 1620, cy: 1025, rx: 284, ry: 192, zone: "lantern" },
+  { id: "gate", cx: 980, cy: 1100, rx: 250, ry: 160, zone: "westwind" },
+];
+
+// Road graph (polylines). Segments over water render as plank bridges.
+export const ROADS = [
+  [[330, 690], [520, 665], [700, 640], [860, 625], [1045, 600]],          // post -> bell (causeway)
+  [[360, 620], [430, 480], [500, 380], [560, 300]],                        // post -> windmill
+  [[560, 320], [760, 420], [920, 520], [1045, 600]],                       // windmill -> bell
+  [[1045, 600], [1250, 540], [1450, 475], [1685, 425]],                    // bell -> lighthouse
+  [[1045, 660], [1010, 850], [985, 1085]],                                 // bell -> sun gate
+  [[985, 1085], [1250, 1060], [1470, 1035], [1620, 1015]],                 // gate -> falls
+  [[1685, 480], [1660, 720], [1620, 980]],                                 // lighthouse -> falls
+];
+// Shortcut: a rope bridge bell -> falls, opened by ringing the bell / gathering.
+export const SHORTCUT_ROAD = [[1100, 720], [1300, 820], [1480, 930], [1600, 990]];
+
+// Gather nodes (starfruit / wind reeds / mist melons). Walk-only.
+export const GATHER_NODES = [
+  [470, 560], [610, 470], [640, 350], [820, 560], [930, 700], [1150, 520],
+  [1330, 610], [1500, 430], [930, 880], [1080, 980], [1350, 1010], [1520, 900],
+  [240, 820], [640, 780], [1200, 760], [1750, 560], [420, 300], [1010, 470],
+].map(([x, y], i) => ({ id: i, x, y, kind: ["starfruit", "wind reed", "mist melon"][i % 3] }));
+
+// 12 quests from 3 templates: deliver / gather / light.
+export const QUESTS = [
+  { template: "deliver", title: "Parcel for the Lighthouse", from: "post", to: "lighthouse", need: 1 },
+  { template: "gather", title: "Wind Reeds for the Mill", from: "windmill", to: "windmill", need: 3 },
+  { template: "deliver", title: "Bell-Rope Parcel", from: "post", to: "bell", need: 1 },
+  { template: "light", title: "Light the Sun Gate Lanterns", from: "gate", to: "gate", need: 2 },
+  { template: "deliver", title: "Melons for the Falls Keeper", from: "post", to: "falls", need: 1 },
+  { template: "gather", title: "Starfruit for the Post Office", from: "post", to: "post", need: 3 },
+  { template: "light", title: "Relight the Lighthouse", from: "lighthouse", to: "lighthouse", need: 1 },
+  { template: "deliver", title: "Sails for Windmill Hill", from: "post", to: "windmill", need: 1 },
+  { template: "gather", title: "Mist Melons for the Bell", from: "bell", to: "bell", need: 3 },
+  { template: "deliver", title: "Festival Ribbons to the Gate", from: "post", to: "gate", need: 1 },
+  { template: "light", title: "Ring & Light the Bell Tower", from: "bell", to: "bell", need: 1 },
+  { template: "deliver", title: "The Sunset Parcel", from: "post", to: "lighthouse", need: 1 },
+];
+
+export const MODES = {
+  glide: { id: "glide", label: "GLIDE", base: 165, canGather: false, crossesWater: true },
+  cart: { id: "cart", label: "CART", base: 215, offRoad: 68, canGather: false, crossesWater: false },
+  walk: { id: "walk", label: "WALK", base: 92, canGather: true, crossesWater: false },
+};
+export const MODE_ORDER = ["glide", "cart", "walk"];
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
+
+export function landmark(id) { return LANDMARKS.find((l) => l.id === id); }
+
+export function onLand(x, y) {
+  return ISLANDS.some((i) => ((x - i.cx) / i.rx) ** 2 + ((y - i.cy) / i.ry) ** 2 <= 1);
+}
+function segDist(px, py, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay;
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return dist(px, py, ax + dx * t, ay + dy * t);
+}
+export function roadDistance(x, y, shortcutOpen = false) {
+  const roads = shortcutOpen ? [...ROADS, SHORTCUT_ROAD] : ROADS;
+  let best = Infinity;
+  for (const road of roads)
+    for (let i = 0; i < road.length - 1; i++)
+      best = Math.min(best, segDist(x, y, road[i], road[i + 1]));
+  return best;
+}
+export const onRoad = (x, y, shortcutOpen = false) => roadDistance(x, y, shortcutOpen) <= 34;
+// Steep ground (mill hill + falls cliff): carts cannot climb it.
+export function isSteep(x, y) {
+  return dist(x, y, 560, 285) < 95 || dist(x, y, 1620, 960) < 105;
+}
+
+export function createGame() {
+  return {
+    x: 380, y: 700, vx: 0, vy: 0, facing: 0, altitude: 0,
+    mode: "walk",
+    // Wind blows TOWARD this angle (radians, screen coords). Flips each leg.
+    windAngle: -0.32, windStrength: 1, leg: 0,
+    questIndex: 0, carrying: false, gathered: 0, stamps: 0,
+    delivered: 0, questsDone: 0, clockMin: 17 * 60 + 24,
+    shortcutOpen: false, lighthouseLit: false, bellRung: false,
+    takenNodes: new Set(), routeTaken: [], legStartMin: null,
+    message: "Pick up the parcel at the Post Office (E)",
+    finished: false,
+  };
+}
+
+export function currentQuest(s) { return QUESTS[s.questIndex % QUESTS.length]; }
+export function destination(s) {
+  const q = currentQuest(s);
+  return landmark(s.carrying || q.template !== "deliver" ? q.to : q.from);
+}
+
+// Wind component along a travel direction: +1 full tailwind, -1 full headwind.
+export function windAlong(s, angle) { return Math.cos(angle - s.windAngle) * s.windStrength; }
+
+// Effective speed of a mode heading `angle` from (x,y). The heart of the hook.
+export function modeSpeed(s, modeId, angle, x = s.x, y = s.y) {
+  if (modeId === "glide") return Math.max(45, MODES.glide.base + windAlong(s, angle) * 115);
+  if (modeId === "cart") return onRoad(x, y, s.shortcutOpen) ? MODES.cart.base : MODES.cart.offRoad;
+  return MODES.walk.base + windAlong(s, angle) * 10; // wind barely helps on foot
+}
+
+// Numbered route cards for the current destination. Honest estimates:
+// glide = straight line at wind-adjusted speed; cart/walk = road distance
+// (road detour factor, shortened when the shortcut is open).
+export function routeOptions(s) {
+  const d = destination(s);
+  const straight = dist(s.x, s.y, d.x, d.y);
+  const angle = Math.atan2(d.y - s.y, d.x - s.x);
+  const roadFactor = s.shortcutOpen ? 1.12 : 1.32;
+  const roadDist = straight * roadFactor;
+  const gathersOnWay = GATHER_NODES.filter(
+    (n) => !s.takenNodes.has(n.id) && segDist(n.x, n.y, [s.x, s.y], [d.x, d.y]) < 105
+  ).length;
+  const tail = windAlong(s, angle);
+  const windWord = tail > 0.45 ? "TAILWIND" : tail < -0.45 ? "HEADWIND" : "CROSSWIND";
+  return MODE_ORDER.map((id, i) => {
+    let seconds, note;
+    if (id === "glide") {
+      seconds = straight / modeSpeed(s, "glide", angle);
+      note = gathersOnWay ? `skips ${gathersOnWay} gather${gathersOnWay > 1 ? "s" : ""}` : "over the water";
+    } else if (id === "cart") {
+      seconds = roadDist / MODES.cart.base;
+      note = s.shortcutOpen ? "shortcut open" : "no gathering";
+    } else {
+      seconds = roadDist / modeSpeed(s, "walk", angle);
+      note = gathersOnWay ? `gather +${gathersOnWay}` : "gather on foot";
+    }
+    return {
+      n: i + 1, id, label: MODES[id].label, seconds: Math.round(seconds * 4), // game-seconds
+      wind: id === "glide" ? windWord : id === "walk" ? "on foot" : "flat road",
+      note, active: s.mode === id,
+    };
+  });
+}
+
+export function setMode(s, modeId) {
+  if (!MODES[modeId]) return false;
+  if (modeId !== "glide" && !onLand(s.x, s.y) && !onRoad(s.x, s.y, s.shortcutOpen)) {
+    s.message = "No landing here — glide to shore first";
+    return false;
+  }
+  if (modeId !== s.mode) s.routeTaken.push(modeId);
+  s.mode = modeId;
+  s.altitude = modeId === "glide" ? 1 : 0;
+  return true;
+}
+
+// Move with a unit-ish direction for dt seconds. Returns distance travelled.
+export function move(s, dx, dy, dt) {
+  const len = Math.hypot(dx, dy);
+  if (!len || dt <= 0) return 0;
+  dx /= len; dy /= len;
+  const angle = Math.atan2(dy, dx);
+  // Sub-step so a long frame can never jump a shoreline or a steep slope.
+  const steps = Math.max(1, Math.ceil(dt / 0.04));
+  let travelled = 0;
+  for (let i = 0; i < steps; i++) {
+    const speed = modeSpeed(s, s.mode, angle);
+    const nx = clamp(s.x + dx * speed * (dt / steps), 30, WORLD.w - 30);
+    const ny = clamp(s.y + dy * speed * (dt / steps), 30, WORLD.h - 30);
+    if (s.mode !== "glide") {
+      if (!(onLand(nx, ny) || onRoad(nx, ny, s.shortcutOpen))) {
+        s.message = "Deep water — glide, or take a bridge"; break;
+      }
+      if (s.mode === "cart" && isSteep(nx, ny)) { s.message = "Too steep for the cart"; break; }
+    }
+    travelled += dist(s.x, s.y, nx, ny);
+    s.x = nx; s.y = ny; s.facing = angle;
+    s.clockMin += dt / steps / 12; // 1 game minute per 12s of travel
+  }
+  return travelled;
+}
+
+function flipWind(s) {
+  s.leg += 1;
+  // Each new leg the wind swings to a new quarter — yesterday's tailwind
+  // is tomorrow's headwind, so the best route keeps changing.
+  s.windAngle += Math.PI * (0.72 + ((s.leg * 37) % 10) / 22);
+  s.windStrength = 0.8 + ((s.leg * 53) % 5) / 10;
+}
+
+export function nearLandmark(s, radius = 95) {
+  return LANDMARKS.find((l) => dist(s.x, s.y, l.x, l.y) <= radius) || null;
+}
+
+// E-key interaction: pick up / deliver / gather / landmark functions.
+export function interact(s) {
+  const q = currentQuest(s);
+  const here = nearLandmark(s);
+
+  // Gather first when standing on a node on foot.
+  if (s.mode === "walk") {
+    const node = GATHER_NODES.find((n) => !s.takenNodes.has(n.id) && dist(s.x, s.y, n.x, n.y) < 46);
+    if (node) {
+      s.takenNodes.add(node.id);
+      s.gathered += 1; s.stamps += 1;
+      s.message = `Gathered ${node.kind} (+1 stamp)`;
+      if (q.template === "gather" && s.gathered >= q.need) completeQuest(s);
+      return "gather";
+    }
+  }
+  if (!here) { s.message = "Nothing here — follow the dashed route"; return null; }
+  if (s.mode === "glide") { s.message = "Land first (1/2/3) to hand over the parcel"; return null; }
+
+  if (q.template === "deliver" && !s.carrying && here.id === q.from) {
+    s.carrying = true; s.routeTaken = [s.mode]; s.legStartMin = s.clockMin;
+    flipWind(s);
+    s.message = `Parcel aboard → ${landmark(q.to).name}. The wind has turned!`;
+    return "pickup";
+  }
+  if (q.template === "deliver" && s.carrying && here.id === q.to) {
+    s.carrying = false; s.delivered += 1; s.stamps += 2;
+    if (here.id === "lighthouse") s.lighthouseLit = true;
+    if (here.id === "bell") { s.bellRung = true; s.shortcutOpen = true; }
+    s.message = `Delivered to ${here.name}! (+2 stamps)`;
+    completeQuest(s);
+    return "deliver";
+  }
+  if (q.template === "light" && here.id === q.to) {
+    if (here.id === "lighthouse") s.lighthouseLit = true;
+    if (here.id === "bell") { s.bellRung = true; s.shortcutOpen = true; }
+    s.stamps += 2; s.message = `${here.name} is lit! (+2 stamps)`;
+    completeQuest(s);
+    return "light";
+  }
+  // Landmark functions usable any time:
+  if (here.id === "windmill") {
+    s.windAngle += Math.PI / 2;
+    s.message = "The windmill turns the wind a quarter round";
+    return "wind";
+  }
+  if (here.id === "bell" && !s.shortcutOpen) {
+    s.bellRung = true; s.shortcutOpen = true;
+    s.message = "The bell rings — the rope-bridge shortcut opens!";
+    return "shortcut";
+  }
+  if (here.id === "lighthouse") {
+    s.lighthouseLit = true;
+    s.message = "The lighthouse beam reveals every route";
+    return "light";
+  }
+  s.message = `${here.name}: ${here.fn}`;
+  return "visit";
+}
+
+function completeQuest(s) {
+  s.questsDone += 1;
+  s.questIndex += 1;
+  s.gathered = 0;
+  flipWind(s);
+  if (s.questsDone >= QUESTS.length) s.finished = true;
+}
+
+export function clockText(s) {
+  const m = Math.floor(s.clockMin) % (24 * 60);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+export const VOLUME = {
+  zones: ZONES.length, landmarks: LANDMARKS.length, quests: QUESTS.length,
+  templates: [...new Set(QUESTS.map((q) => q.template))].length,
+  modes: MODE_ORDER.length, gatherNodes: GATHER_NODES.length,
+};
