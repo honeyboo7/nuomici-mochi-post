@@ -1,13 +1,14 @@
-# nuomici-mochi-post
+# Mochi Post: The Wind Picks Your Route — 54s gust fronts flip the fastest route mid-flight · 2-region archipelago, glide/cart/foot, 6 working landmarks, 12 quests, 18 gathers
 
 [![make.fun · best-open-world-game-20261224-0000](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/honeyboo7/nuomici-mochi-post/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/honeyboo7/nuomici-mochi-post/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 
-**Mochi Post: The Wind Picks Your Route — WIND FLIPS MID-ROUTE.** In the
-fourth screenshot the wind has reversed after delivery and WALK becomes the
-ACTIVE route card: the best way across the world inverts with the wind. A
-pink mochi courier delivers parcels across a sunset archipelago — but the
+GUST IN 4s — ride it (glide 14s, skips gathers) or let it pass and walk (52s, gather +4). After the front the wind flips and the card re-ranks: that glide becomes 90s. Ride or gather?
+
+In the fourth screenshot the wind has reversed after delivery and WALK
+becomes the ACTIVE route card: the best way across the world inverts with
+the wind. A pink mochi courier delivers parcels across a sunset archipelago — but the
 wind turns on every leg, so the best route keeps changing. Glide with a
 tailwind and you will fly over the water in seconds, skipping every gather
 node below. Stay low with the cart or on foot and the road is slower, but
@@ -29,6 +30,22 @@ Numbered route cards price every option before you commit: seconds, wind
 also visible in the world — streaming ribbons, flags, leaning grass and
 drifting petals all point downwind — and the minimap shows both candidate
 routes anchored to real world coordinates.
+
+## Gust fronts: the wind flips mid-route
+
+Every 54 seconds of play a **gust front** sweeps downwind across the whole
+archipelago — a visible wave band of grass, petals and ripples crossing
+islands and water, tracked on the minimap. The HUD warns `GUST IN …s`
+first, so each front is a choice:
+
+- **Ride it** — inside the front band the wind surges along the front's
+  travel and gliding flies (the card reads `riding the gust!`).
+- **Stay low and gather** — walking barely notices the wind and gathering
+  still works while the front passes.
+- **Behind the front the wind has flipped** most of the way round, so the
+  route that was fastest can become the slowest: glide-vs-walk order
+  reverses and the cards recompute live. Recipients wave at the post office
+  and lighthouse doors when you arrive.
 
 ## World (all numbers implemented and tested)
 
@@ -61,8 +78,8 @@ node serve.ts   # then open http://localhost:8080
 ```
 
 `?shot=1..4` renders the four deterministic screenshot states (decision
-fork → cart leg → tailwind glide → delivered), staged through real engine
-steps.
+fork with gust incoming → cart leg → riding the gust front → delivered),
+staged through real engine steps.
 
 ## Layout
 
