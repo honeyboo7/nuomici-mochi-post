@@ -51,14 +51,18 @@ function stageShot(n) {
       view.camX = 1124; view.camY = 575; view.zoom = 0.66; s.message = "";
     }
   } else if (n === 2) {
-    // Cart leg on the windmill->bell road; gathered a third stamp on the way.
+    // Cart leg through the new Sunfall Reach: stayed low instead of riding
+    // the gust, gathered a third stamp, Sun Gate opened in the tailwind.
     s.x = 640; s.y = 350; s.mode = "walk"; interact(s); // gather (+1 stamp)
-    s.x = 820; s.y = 560; s.facing = 0.35;
+    s.x = 955; s.y = 965; s.facing = 1.25;
     setMode(s, "cart");
+    s.sunGateOpen = true; // opened by this leg's east tailwind (engine rule)
+    s.playSec = 26; // keeper hint: gust in 18s, matching the 17:58 front
     s.clockMin = 17 * 60 + 51;
-    view.camX = 880; view.camY = 525; view.zoom = 0.92;
-    view.groundRoute = [[820, 560], [920, 520], [1045, 600], [1250, 540], [1450, 475], [1685, 425]];
-    s.message = "CART on the road: fast on flat ground, but no gathering";
+    view.camX = 1150; view.camY = 1180; view.zoom = 0.72;
+    view.groundRoute = [[955, 965], [985, 1085], [1250, 1060], [1470, 1035],
+      [1620, 1015], [1660, 720], [1685, 480]];
+    s.message = "Sun Gate open — Sunfall shortcut";
   } else if (n === 3) {
     // Gust front sweeping through: courier riding the surge band toward the
     // lighthouse, front diagonal across the frame, wind flipping behind her.
@@ -76,6 +80,7 @@ function stageShot(n) {
     const light = landmark("lighthouse");
     s.x = light.x - 55; s.y = light.y + 62; s.mode = "walk"; s.facing = -0.6;
     interact(s); // deliver: +2 stamps, lighthouse lit, quest complete
+    s.playSec = 74; // next gust a while off; keeper hint counts down
     s.clockMin = 18 * 60 + 4;
     view.camX = 1560; view.camY = 520; view.zoom = 0.92;
     view.celebrate = true;

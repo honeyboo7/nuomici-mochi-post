@@ -1,22 +1,27 @@
 // Mochi Post — DOM-free engine: wind, traversal modes, routes, quests.
 // All numbers shown in the HUD/README are derived from the data below.
 
-export const WORLD = { w: 2100, h: 1350 };
+export const WORLD = { w: 2100, h: 1720 };
 
 export const ZONES = [
   { id: "westwind", name: "Westwind Isles" },
   { id: "lantern", name: "Lantern Reach" },
+  { id: "sunfall", name: "Sunfall Reach" },
 ];
 
-// Six functional landmarks. `fn` is implemented in interact()/deliver().
+// Eight functional landmarks. `fn` is implemented in interact().
+// Every landmark has a named keeper/recipient NPC who waves at the door.
 export const LANDMARKS = [
-  { id: "post", name: "Mochi Post Office", x: 330, y: 690, zone: "westwind", fn: "pick up parcels" },
-  { id: "windmill", name: "Windmill Hill", x: 560, y: 285, zone: "westwind", fn: "turn the wind" },
-  { id: "bell", name: "Bell Tower", x: 1045, y: 600, zone: "lantern", fn: "ring to open the shortcut" },
-  { id: "lighthouse", name: "Lantern Lighthouse", x: 1685, y: 405, zone: "lantern", fn: "light reveals routes" },
-  { id: "gate", name: "Sun Gate", x: 985, y: 1085, zone: "westwind", fn: "gather festival ribbons" },
-  { id: "falls", name: "Waterfall Isle", x: 1620, y: 1010, zone: "lantern", fn: "gather mist melons" },
+  { id: "post", name: "Mochi Post Office", x: 330, y: 690, zone: "westwind", fn: "pick up parcels", npc: { name: "Postmaster Piu", coat: "#2e7d8c", hat: "#d95f57" } },
+  { id: "windmill", name: "Windmill Hill", x: 560, y: 285, zone: "westwind", fn: "keeper reads the next gust; turn the wind", npc: { name: "Keeper Bram", coat: "#8a5a30", hat: "#f2b64f" } },
+  { id: "bell", name: "Bell Tower", x: 1045, y: 600, zone: "lantern", fn: "ring to open the shortcut", npc: { name: "Bell-ringer Noll", coat: "#5a4a7c", hat: "#ffd166" } },
+  { id: "lighthouse", name: "Lantern Lighthouse", x: 1685, y: 405, zone: "lantern", fn: "light reveals routes", npc: { name: "Keeper Luma", coat: "#7a4a8c", hat: "#ffd166" } },
+  { id: "gate", name: "Sun Gate", x: 985, y: 1085, zone: "sunfall", fn: "opens the Sunfall shortcut in a tailwind or gust", npc: { name: "Gatekeeper Sol", coat: "#c8554d", hat: "#fff3dc" } },
+  { id: "falls", name: "Waterfall Isle", x: 1620, y: 1010, zone: "sunfall", fn: "mist-melon gather bonus", npc: { name: "Falls Keeper Miri", coat: "#2e7d6c", hat: "#b8f1cc" } },
+  { id: "harbor", name: "Coral Harbor", x: 620, y: 1460, zone: "sunfall", fn: "barge carries you and the cart to Kite Roost", npc: { name: "Harbourmaster Coral", coat: "#d95f57", hat: "#2e7d8c" } },
+  { id: "roost", name: "Kite Roost", x: 1480, y: 1460, zone: "sunfall", fn: "kite launch into a glide", npc: { name: "Kite-maker Ash", coat: "#3a6ea8", hat: "#ff8fab" } },
 ];
+export const NPCS = LANDMARKS.map((l) => ({ landmark: l.id, ...l.npc }));
 
 // Islands are ellipses; land test is analytic so tests and renderer agree.
 export const ISLANDS = [
@@ -24,8 +29,10 @@ export const ISLANDS = [
   { id: "mill", cx: 560, cy: 310, rx: 248, ry: 168, zone: "westwind" },
   { id: "bell", cx: 1050, cy: 650, rx: 298, ry: 216, zone: "lantern" },
   { id: "light", cx: 1680, cy: 425, rx: 266, ry: 184, zone: "lantern" },
-  { id: "falls", cx: 1620, cy: 1025, rx: 284, ry: 192, zone: "lantern" },
-  { id: "gate", cx: 980, cy: 1100, rx: 250, ry: 160, zone: "westwind" },
+  { id: "falls", cx: 1620, cy: 1025, rx: 284, ry: 192, zone: "sunfall" },
+  { id: "gate", cx: 980, cy: 1100, rx: 250, ry: 160, zone: "sunfall" },
+  { id: "harbor", cx: 620, cy: 1475, rx: 275, ry: 178, zone: "sunfall" },
+  { id: "roost", cx: 1480, cy: 1475, rx: 290, ry: 182, zone: "sunfall" },
 ];
 
 // Road graph (polylines). Segments over water render as plank bridges.
@@ -37,6 +44,9 @@ export const ROADS = [
   [[1045, 660], [1010, 850], [985, 1085]],                                 // bell -> sun gate
   [[985, 1085], [1250, 1060], [1470, 1035], [1620, 1015]],                 // gate -> falls
   [[1685, 480], [1660, 720], [1620, 980]],                                 // lighthouse -> falls
+  [[985, 1085], [840, 1260], [680, 1400], [620, 1460]],                    // sun gate -> coral harbor
+  [[1620, 1015], [1560, 1240], [1500, 1400], [1480, 1460]],                // falls -> kite roost
+  [[620, 1460], [900, 1505], [1200, 1505], [1480, 1460]],                  // harbor -> roost causeway
 ];
 // Shortcut: a rope bridge bell -> falls, opened by ringing the bell / gathering.
 export const SHORTCUT_ROAD = [[1100, 720], [1300, 820], [1480, 930], [1600, 990]];
@@ -44,11 +54,13 @@ export const SHORTCUT_ROAD = [[1100, 720], [1300, 820], [1480, 930], [1600, 990]
 // Gather nodes (starfruit / wind reeds / mist melons). Walk-only.
 export const GATHER_NODES = [
   [470, 560], [610, 470], [640, 350], [820, 560], [930, 700], [1150, 520],
-  [1330, 610], [1500, 430], [930, 880], [1080, 980], [1350, 1010], [1520, 900],
-  [240, 820], [640, 780], [1200, 760], [1750, 560], [420, 300], [1010, 470],
-].map(([x, y], i) => ({ id: i, x, y, kind: ["starfruit", "wind reed", "mist melon"][i % 3] }));
+  [1330, 610], [1500, 430], [900, 820], [1080, 980], [1350, 1010], [1520, 900],
+  [240, 820], [560, 800], [1200, 760], [1750, 560], [420, 300], [1010, 470],
+  [500, 1400], [720, 1520], [620, 1370], [1350, 1400], [1610, 1520], [1480, 1365],
+  [850, 1150], [1750, 1100], [1100, 1180],
+].map(([x, y], i) => ({ id: i, x, y, kind: ["starfruit", "wind reed", "mist melon", "coral shell"][i % 4] }));
 
-// 12 quests from 3 templates: deliver / gather / light.
+// 18 quests from 3 templates: deliver / gather / light.
 export const QUESTS = [
   { template: "deliver", title: "Parcel for the Lighthouse", from: "post", to: "lighthouse", need: 1 },
   { template: "gather", title: "Wind Reeds for the Mill", from: "windmill", to: "windmill", need: 3 },
@@ -62,6 +74,12 @@ export const QUESTS = [
   { template: "deliver", title: "Festival Ribbons to the Gate", from: "post", to: "gate", need: 1 },
   { template: "light", title: "Ring & Light the Bell Tower", from: "bell", to: "bell", need: 1 },
   { template: "deliver", title: "The Sunset Parcel", from: "post", to: "lighthouse", need: 1 },
+  { template: "deliver", title: "Coral Ink for the Harbor", from: "post", to: "harbor", need: 1 },
+  { template: "gather", title: "Kite Reeds for the Roost", from: "roost", to: "roost", need: 3 },
+  { template: "light", title: "Lanterns of Coral Harbor", from: "harbor", to: "harbor", need: 2 },
+  { template: "deliver", title: "A Kite Frame for Ash", from: "post", to: "roost", need: 1 },
+  { template: "gather", title: "Mist Melons under the Falls", from: "falls", to: "falls", need: 3 },
+  { template: "light", title: "Light the Roost Beacon", from: "roost", to: "roost", need: 1 },
 ];
 
 export const MODES = {
@@ -124,6 +142,7 @@ export function createGame() {
     questIndex: 0, carrying: false, gathered: 0, stamps: 0,
     delivered: 0, questsDone: 0, clockMin: 17 * 60 + 24,
     shortcutOpen: false, lighthouseLit: false, bellRung: false,
+    sunGateOpen: false, fallsBonusTaken: false, harborLit: false, roostLit: false,
     takenNodes: new Set(), routeTaken: [], legStartMin: null,
     message: "Pick up the parcel at the Post Office (E)",
     finished: false,
@@ -259,7 +278,10 @@ export function routeOptions(s) {
   const d = destination(s);
   const straight = dist(s.x, s.y, d.x, d.y);
   const angle = Math.atan2(d.y - s.y, d.x - s.x);
-  const roadFactor = s.shortcutOpen ? 1.12 : 1.32;
+  // Sun Gate shortcut only pays on Sunfall legs, and only once opened by
+  // a tailwind/gust; the bell rope bridge helps everywhere else.
+  const roadFactor = s.sunGateOpen && d.zone === "sunfall" ? 1.02
+    : s.shortcutOpen ? 1.12 : 1.32;
   const roadDist = straight * roadFactor;
   const gathersOnWay = GATHER_NODES.filter(
     (n) => !s.takenNodes.has(n.id) && segDist(n.x, n.y, [s.x, s.y], [d.x, d.y]) < 105
@@ -275,7 +297,8 @@ export function routeOptions(s) {
         : gathersOnWay ? `skips ${gathersOnWay} gather${gathersOnWay > 1 ? "s" : ""}` : "over the water";
     } else if (id === "cart") {
       seconds = roadDist / MODES.cart.base;
-      note = s.shortcutOpen ? "shortcut open" : "no gathering";
+      note = s.sunGateOpen && d.zone === "sunfall" ? "sun gate shortcut"
+        : s.shortcutOpen ? "shortcut open" : "no gathering";
     } else {
       seconds = roadDist / modeSpeed(s, "walk", angle);
       note = gathersOnWay ? `gather +${gathersOnWay}` : "gather on foot";
@@ -338,6 +361,20 @@ export function nearLandmark(s, radius = 95) {
   return LANDMARKS.find((l) => dist(s.x, s.y, l.x, l.y) <= radius) || null;
 }
 
+// Sun Gate opens only when the wind can carry the lanterns east, or while
+// a gust front is passing — the shortcut itself is wind-gated.
+export function sunGateCanOpen(s) {
+  return inGustBand(s) || windAlong(s, 0) > 0.35;
+}
+// Windmill keeper's hint: when the next gust lands and where the wind blows.
+export function windHint(s) {
+  const dirs = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+  const a = ((effectiveWind(s).angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const secondsToGust = s.gust.phase === "sweep" ? 0
+    : Math.max(0, Math.ceil(gustScheduleAt(s.playSec).secondsTo));
+  return { secondsToGust, direction: dirs[Math.round(a / (Math.PI / 4)) % 8], phase: s.gust.phase };
+}
+
 // E-key interaction: pick up / deliver / gather / landmark functions.
 export function interact(s) {
   const q = currentQuest(s);
@@ -348,8 +385,12 @@ export function interact(s) {
     const node = GATHER_NODES.find((n) => !s.takenNodes.has(n.id) && dist(s.x, s.y, n.x, n.y) < 46);
     if (node) {
       s.takenNodes.add(node.id);
-      s.gathered += 1; s.stamps += 1;
-      s.message = `Gathered ${node.kind} (+1 stamp)`;
+      // Waterfall mist bonus: nodes in the falls spray yield a second stamp.
+      const falls = landmark("falls");
+      const bonus = dist(node.x, node.y, falls.x, falls.y) < 300 ? 1 : 0;
+      s.gathered += 1; s.stamps += 1 + bonus;
+      s.message = bonus ? `Gathered ${node.kind} in the falls mist (+2 stamps)`
+        : `Gathered ${node.kind} (+1 stamp)`;
       if (q.template === "gather" && s.gathered >= q.need) completeQuest(s);
       return "gather";
     }
@@ -374,15 +415,47 @@ export function interact(s) {
   if (q.template === "light" && here.id === q.to) {
     if (here.id === "lighthouse") s.lighthouseLit = true;
     if (here.id === "bell") { s.bellRung = true; s.shortcutOpen = true; }
+    if (here.id === "harbor") s.harborLit = true;
+    if (here.id === "roost") s.roostLit = true;
+    if (here.id === "gate") s.sunGateOpen = true;
     s.stamps += 2; s.message = `${here.name} is lit! (+2 stamps)`;
     completeQuest(s);
     return "light";
   }
   // Landmark functions usable any time:
   if (here.id === "windmill") {
+    const hint = windHint(s);
     s.windAngle += Math.PI / 2;
-    s.message = "The windmill turns the wind a quarter round";
+    s.message = `Keeper Bram: gust in ${hint.secondsToGust}s, wind to the ${hint.direction}. Sails turn it a quarter round`;
     return "wind";
+  }
+  if (here.id === "gate") {
+    if (s.sunGateOpen) { s.message = "Sun Gate stands open — the Sunfall shortcut is yours"; return "gate-open"; }
+    if (!sunGateCanOpen(s)) {
+      s.message = "Gatekeeper Sol: the gate opens only in an east tailwind or a gust";
+      return "gate-closed";
+    }
+    s.sunGateOpen = true;
+    s.message = "The Sun Gate lanterns swing open — Sunfall shortcut unlocked!";
+    return "gate";
+  }
+  if (here.id === "falls") {
+    if (s.fallsBonusTaken) { s.message = "Miri: the mist melons here yield double stamps"; return "visit"; }
+    s.fallsBonusTaken = true; s.stamps += 2;
+    s.message = "Miri shares mist melons from the spray (+2 stamps)";
+    return "falls-bonus";
+  }
+  if (here.id === "harbor") {
+    const roost = landmark("roost");
+    s.x = roost.x - 70; s.y = roost.y + 30;
+    s.message = "Coral's barge carries you and the cart across to Kite Roost";
+    return "barge";
+  }
+  if (here.id === "roost") {
+    s.roostLit = true;
+    setMode(s, "glide");
+    s.message = "Ash launches your kite — gliding from Kite Roost!";
+    return "kite";
   }
   if (here.id === "bell" && !s.shortcutOpen) {
     s.bellRung = true; s.shortcutOpen = true;
@@ -414,6 +487,6 @@ export function clockText(s) {
 export const VOLUME = {
   zones: ZONES.length, landmarks: LANDMARKS.length, quests: QUESTS.length,
   templates: [...new Set(QUESTS.map((q) => q.template))].length,
-  modes: MODE_ORDER.length, gatherNodes: GATHER_NODES.length,
+  modes: MODE_ORDER.length, gatherNodes: GATHER_NODES.length, npcs: NPCS.length,
   gustPeriodSec: GUST.period,
 };

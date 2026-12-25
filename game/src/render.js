@@ -2,7 +2,7 @@
 import {
   WORLD, ISLANDS, ROADS, SHORTCUT_ROAD, LANDMARKS, GATHER_NODES, GUST,
   currentQuest, destination, routeOptions, clockText, onLand, roadDistance, landmark,
-  effectiveWind, inGustBand,
+  effectiveWind, inGustBand, windHint,
 } from "./engine.js";
 
 // Deterministic PRNG so decor is identical every load / screenshot.
@@ -10,36 +10,63 @@ function rng(seed) { let a = seed; return () => ((a = (a * 1664525 + 1013904223)
 const R = rng(20261224);
 const TREES = [], HOUSES = [], TUFTS = [], SPARKLES = [], ROCKS = [], FLOWERS = [];
 for (let i = 0; i < 900 && TREES.length < 112; i++) {
-  const x = 60 + R() * (WORLD.w - 120), y = 60 + R() * (WORLD.h - 120);
+  const x = 60 + R() * (WORLD.w - 120), y = 60 + R() * (1350 - 120);
   if (!onLand(x, y) || roadDistance(x, y) < 72) continue;
   if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.y - y) < 125)) continue;
   TREES.push({ x, y, s: 0.58 + R() * 0.55, pink: R() < 0.2, hue: R() });
 }
 for (const [hx, hy] of [[250, 600], [430, 800], [300, 790], [950, 520], [1140, 730], [900, 720],
-  [1560, 350], [1780, 500], [900, 1020], [1070, 1160], [1500, 1120], [1730, 950], [470, 220], [660, 400]])
+  [1560, 350], [1780, 500], [900, 1020], [1070, 1160], [1500, 1120], [1730, 950], [470, 220], [660, 400],
+  [470, 1500], [760, 1400], [1330, 1530], [1640, 1400], [1120, 1280]])
   HOUSES.push({ x: hx, y: hy, s: 1.0 + R() * 0.45, roof: ["#c8554d", "#7a4a8c", "#2e7d8c", "#d98a3d"][HOUSES.length % 4] });
 for (let i = 0; i < 2200 && TUFTS.length < 640; i++) {
-  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (WORLD.h - 80);
+  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (1350 - 80);
   if (onLand(x, y)) TUFTS.push({ x, y, p: R() * 6.28 });
 }
-for (let i = 0; i < 900; i++) SPARKLES.push({ x: R() * WORLD.w, y: R() * WORLD.h, p: R() * 6.28, s: 0.6 + R() });
+for (let i = 0; i < 900; i++) SPARKLES.push({ x: R() * WORLD.w, y: R() * 1350, p: R() * 6.28, s: 0.6 + R() });
 for (let i = 0; i < 600 && ROCKS.length < 120; i++) {
-  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (WORLD.h - 80);
+  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (1350 - 80);
   if (!onLand(x, y) && roadDistance(x, y) > 60) ROCKS.push({ x, y, s: 0.6 + R() });
 }
 for (let i = 0; i < 900 && FLOWERS.length < 200; i++) {
-  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (WORLD.h - 80);
+  const x = 40 + R() * (WORLD.w - 80), y = 40 + R() * (1350 - 80);
   if (onLand(x, y) && roadDistance(x, y) > 40) FLOWERS.push({ x, y, c: ["#ffd166", "#ff8fab", "#fff3e0"][i % 3] });
+}
+
+// Sunfall Reach decor: separate seeded pass over the new southern band so
+// the original northern decor (and the approved cover) does not reshuffle.
+{
+  const R2 = rng(20261225);
+  for (let i = 0; i < 700 && TREES.length < 168; i++) {
+    const x = 60 + R2() * (WORLD.w - 120), y = 1180 + R2() * (WORLD.h - 1260);
+    if (!onLand(x, y) || roadDistance(x, y) < 72) continue;
+    if (LANDMARKS.some((l) => Math.hypot(l.x - x, l.y - y) < 125)) continue;
+    TREES.push({ x, y, s: 0.58 + R2() * 0.55, pink: R2() < 0.26, hue: R2() });
+  }
+  for (let i = 0; i < 1400 && TUFTS.length < 920; i++) {
+    const x = 40 + R2() * (WORLD.w - 80), y = 1180 + R2() * (WORLD.h - 1220);
+    if (onLand(x, y)) TUFTS.push({ x, y, p: R2() * 6.28 });
+  }
+  for (let i = 0; i < 500 && FLOWERS.length < 300; i++) {
+    const x = 40 + R2() * (WORLD.w - 80), y = 1180 + R2() * (WORLD.h - 1220);
+    if (onLand(x, y) && roadDistance(x, y) > 40)
+      FLOWERS.push({ x, y, c: ["#ffd166", "#ff8fab", "#fff3e0"][i % 3] });
+  }
+  for (let i = 0; i < 260; i++) SPARKLES.push({ x: R2() * WORLD.w, y: 1250 + R2() * (WORLD.h - 1250), p: R2() * 6.28, s: 0.6 + R2() });
+  for (let i = 0; i < 300 && ROCKS.length < 155; i++) {
+    const x = 40 + R2() * (WORLD.w - 80), y = 1250 + R2() * (WORLD.h - 1290);
+    if (!onLand(x, y) && roadDistance(x, y) > 60) ROCKS.push({ x, y, s: 0.6 + R2() });
+  }
 }
 
 // Reef islets in the open water (density for the empty south-east channel).
 const REEFS = [[1365, 765, 58, 24], [1545, 845, 44, 18], [1765, 735, 66, 26], [1935, 620, 48, 20],
   [1215, 905, 40, 16], [760, 955, 52, 21], [420, 1120, 46, 18], [1880, 930, 54, 22]];
 // Roadside furniture: lamps, mailboxes and fence runs along the roads.
-const LAMPS = [[610, 655], [790, 612], [960, 592], [1160, 562], [1360, 500], [470, 535], [665, 462], [1015, 760], [1160, 1042], [1560, 1018]];
-const MAILBOXES = [[735, 672], [1085, 638], [1305, 568], [520, 430], [1005, 955], [1710, 520]];
+const LAMPS = [[610, 655], [790, 612], [960, 592], [1160, 562], [1360, 500], [470, 535], [665, 462], [1015, 760], [1160, 1042], [1560, 1018], [900, 1492], [1200, 1492], [820, 1290], [1545, 1270]];
+const MAILBOXES = [[735, 672], [1085, 638], [1305, 568], [520, 430], [1005, 955], [1710, 520], [700, 1495], [1400, 1495]];
 // Channel furniture for the open water: buoys, a plank dock, reed beds.
-const BUOYS = [[1150, 885], [1305, 905], [1460, 805], [1385, 705], [1565, 745], [905, 905], [1830, 700]];
+const BUOYS = [[1150, 885], [1305, 905], [1460, 805], [1385, 705], [1565, 745], [905, 905], [1830, 700], [1050, 1600], [1250, 1330], [420, 1300]];
 const DOCKS = [[1615, 655, -0.5], [1195, 815, 0.35]];
 const REEDS = [[1240, 955], [1435, 915], [1485, 795], [1330, 790], [1720, 810], [980, 960]];
 const FENCES = [[[560, 668], [700, 650]], [[880, 640], [1010, 622]], [[1120, 585], [1240, 548]], [[400, 585], [455, 500]]];
@@ -76,7 +103,7 @@ export function draw(ctx, W, H, s, t, view) {
   const actors = [];
   TREES.forEach((tr, i) => { if (inView(tr.x, tr.y) && (!view.clean || i % 2 === 0)) actors.push({ y: tr.y, f: () => drawTree(ctx, X(tr.x), Y(tr.y), S * tr.s, tr) }); });
   HOUSES.forEach((h, i) => { if (inView(h.x, h.y) && (!view.clean || i % 3 === 1)) actors.push({ y: h.y, f: () => drawHouse(ctx, X(h.x), Y(h.y), S * h.s, h) }); });
-  for (const l of LANDMARKS) if (inView(l.x, l.y, 320) && (!view.clean || l.id === "bell" || l.id === "lighthouse")) actors.push({ y: l.y + 6, f: () => drawLandmark(ctx, X(l.x), Y(l.y), S * (view.shot === 1 && !view.clean && l.id === "windmill" ? 1.38 : 1), l, s, t) });
+  for (const l of LANDMARKS) if (inView(l.x, l.y, 320) && (!view.clean || l.id === "bell" || l.id === "lighthouse")) actors.push({ y: l.y + 6, f: () => drawLandmark(ctx, X(l.x), Y(l.y), S * (view.shot === 1 && !view.clean && l.id === "windmill" ? 1.38 : 1), l, s, t, view) });
   actors.push({ y: s.y + 8, f: () => drawCourier(ctx, X(s.x), Y(s.y), S, s, t, view) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.f());
 
@@ -183,6 +210,9 @@ const HYBRID_GRASS = [
   [1550, 350, -1], [1800, 500, 1], [1600, 520, 1],                      // lighthouse
   [620, 380, 1], [480, 420, -1],                                        // mill
   [250, 760, 1], [420, 820, -1],                                        // home
+  [500, 1430, 1], [720, 1540, -1], [620, 1390, 1],                      // coral harbor
+  [1350, 1430, -1], [1620, 1540, 1], [1480, 1385, -1],                  // kite roost
+  [850, 1120, 1], [1120, 1160, -1],                                     // sun gate
 ];
 function drawHybridGrass(ctx, X, Y, S, t) {
   HYBRID_GRASS.forEach(([x, y, tone], ci) => {
@@ -366,7 +396,13 @@ function drawIslands(ctx, X, Y, S, view) {
     ctx.fillStyle = sand; islandPath(ctx, X, Y, i, 4); ctx.fill();
     // Grass: golden-green lit from the west, cooler in the east shade.
     const grass = ctx.createLinearGradient(X(i.cx - i.rx), Y(i.cy), X(i.cx + i.rx), Y(i.cy));
-    grass.addColorStop(0, "#8fbf5a"); grass.addColorStop(0.45, "#5da85c"); grass.addColorStop(1, "#3d7d5e");
+    if (i.zone === "sunfall") { // warmer, later light in the southern reach
+      grass.addColorStop(0, "#b5c25a"); grass.addColorStop(0.45, "#7fae54"); grass.addColorStop(1, "#4d8560");
+    } else if (i.zone === "lantern") {
+      grass.addColorStop(0, "#7fb86a"); grass.addColorStop(0.45, "#4f9e6e"); grass.addColorStop(1, "#35755f");
+    } else {
+      grass.addColorStop(0, "#8fbf5a"); grass.addColorStop(0.45, "#5da85c"); grass.addColorStop(1, "#3d7d5e");
+    }
     ctx.fillStyle = grass; islandPath(ctx, X, Y, i, -26); ctx.fill();
     // Inner meadow patches.
     ctx.fillStyle = "rgba(255,220,140,0.16)";
@@ -439,7 +475,7 @@ function drawGatherNodes(ctx, X, Y, S, s, t) {
 // than her — cover hero ~70% of the v2 screen size after the pull-back.
 const glideLift = (S) => 97 * S; // fixed altitude, independent of hero scale
 function courierScale(S, view) {
-  const hero = view && view.clean ? 1.45 : !view || !view.shot ? 1.18 : view.shot === 1 ? 1.35 : view.shot === 4 ? 1.22 : 1.3;
+  const hero = view && view.clean ? 1.45 : !view || !view.shot ? 1.18 : view.shot === 1 ? 1.35 : view.shot === 4 ? 1.22 : view.shot === 2 ? 1.12 : 1.3;
   return S * 1.52 * hero;
 }
 
@@ -675,13 +711,20 @@ function drawHouse(ctx, px, py, S, h) {
   ctx.fillStyle = "#7a4a36"; ctx.fillRect(px + 6 * S, py - 22 * S, 11 * S, 22 * S);
 }
 
-function drawLandmark(ctx, px, py, S, l, s, t) {
-  if (l.id === "post") return drawPost(ctx, px, py, S, t);
-  if (l.id === "windmill") return drawWindmill(ctx, px, py, S, s, t);
-  if (l.id === "bell") return drawBell(ctx, px, py, S, s, t);
-  if (l.id === "lighthouse") return drawLighthouse(ctx, px, py, S, s, t);
-  if (l.id === "gate") return drawGate(ctx, px, py, S, s, t);
-  if (l.id === "falls") return drawFalls(ctx, px, py, S, t);
+const NPC_OFFSET = { post: 46, windmill: 50, bell: 46, lighthouse: 64, gate: 80, falls: 90, harbor: 72, roost: 66 };
+function drawLandmark(ctx, px, py, S, l, s, t, view) {
+  if (l.id === "post") drawPost(ctx, px, py, S, t);
+  else if (l.id === "windmill") drawWindmill(ctx, px, py, S, s, t);
+  else if (l.id === "bell") drawBell(ctx, px, py, S, s, t);
+  else if (l.id === "lighthouse") drawLighthouse(ctx, px, py, S, s, t);
+  else if (l.id === "gate") drawGate(ctx, px, py, S, s, t);
+  else if (l.id === "falls") drawFalls(ctx, px, py, S, t);
+  else if (l.id === "harbor") drawHarbor(ctx, px, py, S, s, t);
+  else if (l.id === "roost") drawRoost(ctx, px, py, S, s, t);
+  // Keeper/recipient waving at every door. On the clean cover only the
+  // lighthouse recipient stays, so the focal line is untouched.
+  if (l.npc && !(view && view.clean && l.id !== "lighthouse"))
+    drawRecipient(ctx, px + (NPC_OFFSET[l.id] || 56) * S, py + 6 * S, S * 1.22, t, l.npc.coat, l.npc.hat);
 }
 
 // Little recipient waiting at a door, waving — deliveries have a face.
@@ -739,7 +782,6 @@ function drawPost(ctx, px, py, S, t) {
     ctx.beginPath(); ctx.moveTo(0, -11 * S); ctx.lineTo(0, 11 * S); ctx.moveTo(-13 * S, 0); ctx.lineTo(13 * S, 0); ctx.stroke();
     ctx.restore();
   }
-  drawRecipient(ctx, px + 46 * S, py + 3 * S, S * 1.22, t, "#2e7d8c", "#d95f57");
 }
 
 function drawWindmill(ctx, px, py, S, s, t) {
@@ -853,7 +895,6 @@ function drawLighthouse(ctx, px, py, S, s, t) {
     ctx.beginPath(); ctx.arc(lx, ly, 20 * S, 0, 6.29); ctx.fill();
   }
   ctx.fillStyle = "#6e4630"; ctx.fillRect(px - 9 * S, py - 34 * S, 18 * S, 34 * S);
-  drawRecipient(ctx, px + 64 * S, py + 12 * S, S * 1.22, t, "#7a4a8c", "#ffd166");
 }
 
 function drawGate(ctx, px, py, S, s, t) {
@@ -880,7 +921,7 @@ function drawGate(ctx, px, py, S, s, t) {
     ctx.strokeStyle = "#6e4630"; ctx.lineWidth = 2.4 * S;
     ctx.beginPath(); ctx.moveTo(px + ox * S, py - (118 - Math.abs(ox) * 0.28) * S);
     ctx.lineTo(px + ox * S + sway, py - 84 * S); ctx.stroke();
-    ctx.fillStyle = "#ffb3d9";
+    ctx.fillStyle = s.sunGateOpen ? "#ffd166" : "#ffb3d9";
     ctx.beginPath(); ctx.ellipse(px + ox * S + sway, py - 74 * S, 9 * S, 12 * S, 0, 0, 6.29); ctx.fill();
     ctx.fillStyle = "rgba(255,240,200,0.8)";
     ctx.beginPath(); ctx.ellipse(px + ox * S + sway, py - 74 * S, 4.4 * S, 6 * S, 0, 0, 6.29); ctx.fill();
@@ -922,6 +963,86 @@ function drawFalls(ctx, px, py, S, t) {
     ctx.beginPath(); ctx.arc(px + 8 * S, py - 4 * S, (66 - i * 8) * S, Math.PI * 1.08, Math.PI * 1.72); ctx.stroke();
   });
   ctx.restore();
+}
+
+function drawHarbor(ctx, px, py, S, s, t) {
+  shadow(ctx, px, py, 78 * S, 22 * S);
+  // Coral-roofed harbour house with a lit window.
+  ctx.fillStyle = "#f8e8cc"; ctx.fillRect(px - 54 * S, py - 66 * S, 108 * S, 66 * S);
+  ctx.fillStyle = "rgba(190,130,90,0.5)"; ctx.fillRect(px + 22 * S, py - 66 * S, 32 * S, 66 * S);
+  ctx.fillStyle = "#e2703a";
+  ctx.beginPath(); ctx.moveTo(px - 64 * S, py - 62 * S); ctx.lineTo(px, py - 104 * S); ctx.lineTo(px + 64 * S, py - 62 * S); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,200,150,0.45)";
+  ctx.beginPath(); ctx.moveTo(px - 64 * S, py - 62 * S); ctx.lineTo(px, py - 104 * S); ctx.lineTo(px, py - 62 * S); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = s.harborLit ? "#ffe9a8" : "#ffd98a";
+  ctx.fillRect(px - 42 * S, py - 46 * S, 17 * S, 19 * S);
+  ctx.fillStyle = "#6e4630"; ctx.fillRect(px + 6 * S, py - 42 * S, 19 * S, 42 * S);
+  // Anchor sign.
+  ctx.strokeStyle = "#2e7d8c"; ctx.lineWidth = 5 * S; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.arc(px, py - 84 * S, 8 * S, 0, 6.29); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px, py - 76 * S); ctx.lineTo(px, py - 52 * S);
+  ctx.moveTo(px - 14 * S, py - 62 * S); ctx.quadraticCurveTo(px, py - 46 * S, px + 14 * S, py - 62 * S); ctx.stroke();
+  // Plank dock + barge with coral sail, bobbing at the shore.
+  const bob = Math.sin(t * 1.8) * 3 * S;
+  ctx.fillStyle = "#9a6a42"; ctx.fillRect(px - 118 * S, py + 8 * S, 92 * S, 10 * S);
+  ctx.fillStyle = "#7a4a36";
+  ctx.beginPath(); ctx.moveTo(px - 128 * S, py + 30 * S + bob); ctx.lineTo(px - 38 * S, py + 30 * S + bob);
+  ctx.lineTo(px - 52 * S, py + 48 * S + bob); ctx.lineTo(px - 114 * S, py + 48 * S + bob); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#6e4630"; ctx.lineWidth = 4 * S;
+  ctx.beginPath(); ctx.moveTo(px - 83 * S, py + 30 * S + bob); ctx.lineTo(px - 83 * S, py - 44 * S + bob); ctx.stroke();
+  ctx.fillStyle = "#ff8fab";
+  ctx.beginPath(); ctx.moveTo(px - 83 * S, py - 44 * S + bob);
+  ctx.quadraticCurveTo(px - 44 * S, py - 18 * S + bob, px - 83 * S, py + 16 * S + bob); ctx.closePath(); ctx.fill();
+  // Crates on the dock.
+  for (const [ox, oy] of [[-30, -8], [-16, -24]]) {
+    ctx.fillStyle = "#d9a05b"; ctx.fillRect(px + ox * S, py + oy * S, 24 * S, 20 * S);
+    ctx.strokeStyle = "#8a5a30"; ctx.lineWidth = 2.2 * S;
+    ctx.strokeRect(px + ox * S, py + oy * S, 24 * S, 20 * S);
+  }
+}
+
+function drawRoost(ctx, px, py, S, s, t) {
+  shadow(ctx, px, py, 66 * S, 20 * S);
+  // Timber launch tower with a platform.
+  ctx.strokeStyle = "#7a4a36"; ctx.lineWidth = 9 * S; ctx.lineCap = "round";
+  for (const [ax, bx] of [[-34, -16], [34, 16]]) {
+    ctx.beginPath(); ctx.moveTo(px + ax * S, py); ctx.lineTo(px + bx * S, py - 96 * S); ctx.stroke();
+  }
+  ctx.lineWidth = 5 * S;
+  ctx.beginPath(); ctx.moveTo(px - 28 * S, py - 34 * S); ctx.lineTo(px + 28 * S, py - 62 * S);
+  ctx.moveTo(px + 28 * S, py - 34 * S); ctx.lineTo(px - 28 * S, py - 62 * S); ctx.stroke();
+  ctx.fillStyle = "#9a6a42"; ctx.fillRect(px - 52 * S, py - 110 * S, 104 * S, 13 * S);
+  ctx.fillStyle = "#7a4a36"; ctx.fillRect(px - 52 * S, py - 97 * S, 104 * S, 5 * S);
+  // Beacon lantern on the platform.
+  const lit = s.roostLit;
+  if (lit) {
+    const gl = ctx.createRadialGradient(px + 38 * S, py - 128 * S, 2, px + 38 * S, py - 128 * S, 44 * S);
+    gl.addColorStop(0, "rgba(255,233,168,0.85)"); gl.addColorStop(1, "rgba(255,233,168,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(px + 38 * S, py - 128 * S, 44 * S, 0, 6.29); ctx.fill();
+  }
+  ctx.fillStyle = lit ? "#ffe9a8" : "#c9b8a8";
+  ctx.fillRect(px + 30 * S, py - 138 * S, 16 * S, 20 * S);
+  ctx.fillStyle = "#c8554d";
+  ctx.beginPath(); ctx.moveTo(px + 26 * S, py - 138 * S); ctx.lineTo(px + 38 * S, py - 152 * S); ctx.lineTo(px + 50 * S, py - 138 * S); ctx.closePath(); ctx.fill();
+  // Kites streaming downwind from the platform, tails wiggling.
+  const wa = s.windAngle;
+  for (const [ox, oy, col, sc] of [[-30, -118, "#ff8fab", 1], [8, -128, "#ffd166", 0.8]]) {
+    const kx = px + ox * S + Math.cos(wa) * 62 * S * sc + Math.sin(t * 2.1 + ox) * 5 * S;
+    const ky = py + oy * S + Math.sin(wa) * 34 * S * sc - 26 * S + Math.cos(t * 1.7 + ox) * 5 * S;
+    ctx.strokeStyle = "rgba(255,243,220,0.75)"; ctx.lineWidth = 2 * S;
+    ctx.beginPath(); ctx.moveTo(px + ox * S, py + oy * S);
+    ctx.quadraticCurveTo((px + ox * S + kx) / 2, (py + oy * S + ky) / 2 + 16 * S, kx, ky); ctx.stroke();
+    ctx.save(); ctx.translate(kx, ky); ctx.rotate(wa + 0.5);
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.moveTo(0, -20 * S * sc); ctx.lineTo(15 * S * sc, 0);
+    ctx.lineTo(0, 24 * S * sc); ctx.lineTo(-15 * S * sc, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.beginPath(); ctx.moveTo(0, -20 * S * sc); ctx.lineTo(15 * S * sc, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.6 * S;
+    ctx.beginPath(); ctx.moveTo(kx, ky + 18 * S * sc);
+    ctx.quadraticCurveTo(kx + Math.sin(t * 3 + ox) * 9 * S, ky + 40 * S * sc, kx - 6 * S, ky + 58 * S * sc); ctx.stroke();
+  }
 }
 
 function drawCourier(ctx, px, py, S, s, t, view) {
@@ -1251,6 +1372,7 @@ function drawLabels(ctx, X, Y, S, inView, view) {
   for (const l of LANDMARKS) {
     if (!inView(l.x, l.y, 200)) continue;
     if (view && view.clean && l.id !== "lighthouse" && l.id !== "bell") continue;
+    if (view && view.shot === 2 && l.id === "post") continue; // label would collide with subtitle top-left
     const px = X(l.x), py = Y(l.y) + (view && view.shot === 1 && l.id === "falls" ? -168 * S : 26 * S);
     const w = ctx.measureText(l.name).width + 18;
     ctx.fillStyle = "rgba(38,24,64,0.72)";
@@ -1296,7 +1418,7 @@ function drawHUD(ctx, W, H, s, t, view) {
   ctx.fillText("The Wind Picks Your Route", 28, big ? 94 : 64);
   if (big) { // the world's true size, in the cover's first glance
     ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16.5px system-ui, sans-serif";
-    ctx.fillText("54s gusts flip the route · 2 regions · 6 landmarks · 12 quests · 18 gathers", 28, 120);
+    ctx.fillText("54s gusts flip the route · 3 regions · 8 landmarks · 18 quests · 27 gathers", 28, 120);
   }
   ctx.restore();
 
@@ -1334,6 +1456,18 @@ function drawHUD(ctx, W, H, s, t, view) {
     ctx.fillText(gustTxt, gx + 18, gy + 23);
   }
 
+  // Windmill keeper's hint, relayed by kite-post: next gust + wind quarter.
+  // Hidden in shot 3 (gust-front moment already carries the banner; avoids HUD stack).
+  if (view.shot !== 3) {
+    const hint = windHint(s);
+    const hintTxt = hint.phase === "sweep" ? "Keeper Bram: gust front passing!"
+      : `Keeper Bram: gust in ${hint.secondsToGust}s · wind to the ${hint.direction}`;
+    ctx.font = "800 14.5px system-ui, sans-serif";
+    const hw = ctx.measureText(hintTxt).width + 32;
+    pill(ctx, 24, clockY + (s.gust.phase !== "calm" ? 92 : 46), hw, 30, "rgba(38,24,64,0.72)");
+    ctx.fillStyle = "#ffe9d6"; ctx.textAlign = "left";
+    ctx.fillText(hintTxt, 40, clockY + (s.gust.phase !== "calm" ? 112 : 66));
+  }
   if (view.settlement) drawSettlement(ctx, W, H, s, view);
   if (view.showCards) drawRouteCards(ctx, W, H, s);
   else drawModeChips(ctx, W, H, s);
@@ -1453,8 +1587,9 @@ function drawMinimap(ctx, W, s, t, view) {
   roundRect(ctx, mx, my, mw, mh, 14); ctx.stroke();
   const px = (x) => mx + 8 + (x / WORLD.w) * (mw - 16);
   const py = (y) => my + 8 + (y / WORLD.h) * (mh - 16);
-  ctx.fillStyle = "#5da85c";
+  const zoneCol = { westwind: "#6fae56", lantern: "#3f9e7e", sunfall: "#c2a24f" };
   for (const i of ISLANDS) {
+    ctx.fillStyle = zoneCol[i.zone] || "#5da85c";
     ctx.beginPath();
     ctx.ellipse(px(i.cx), py(i.cy), (i.rx / WORLD.w) * (mw - 16), (i.ry / WORLD.h) * (mh - 16), 0, 0, 6.29);
     ctx.fill();
@@ -1519,7 +1654,7 @@ function drawMinimap(ctx, W, s, t, view) {
   ctx.beginPath(); ctx.moveTo(19, 0); ctx.lineTo(8, -6); ctx.lineTo(8, 6); ctx.closePath(); ctx.fill();
   ctx.restore();
   ctx.fillStyle = "rgba(255,233,214,0.9)"; ctx.font = "800 11px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(s.gust.phase === "sweep" ? "MAP · gust front" : s.shortcutOpen ? "MAP · shortcut open" : "MAP", mx + 10, my + 18);
+  ctx.fillText(s.gust.phase === "sweep" ? "MAP · gust front" : s.shortcutOpen ? "MAP · shortcut open" : "MAP · 3 regions", mx + 10, my + 18);
 }
 
 
@@ -1536,7 +1671,7 @@ function drawCleanHUD(ctx, W, H, s, t, view) {
   // witness for the off-frame world, kept low-contrast so it never
   // competes with the hero -> arc -> lighthouse focal line.
   ctx.fillStyle = "rgba(232,180,90,0.92)"; ctx.font = "800 15.5px system-ui, sans-serif";
-  ctx.fillText("54s gusts flip the route · 2 regions · 6 landmarks · 12 quests · 18 gathers", 30, 101);
+  ctx.fillText("54s gusts flip the route · 3 regions · 8 landmarks · 18 quests · 27 gathers", 30, 101);
   ctx.restore();
   pill(ctx, 28, 112, 172, 32, "rgba(38,24,64,0.78)");
   ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16px system-ui, sans-serif";
@@ -1631,7 +1766,7 @@ function drawSettlement(ctx, W, H, s, view) {
   ctx.fillStyle = "#40263a"; ctx.font = "900 20px system-ui, sans-serif";
   ctx.fillText(view.settlement.route, x + 100, y + 221);
   ctx.font = "800 20px system-ui, sans-serif";
-  ctx.fillText(`Time ${clockText(s)}   ·   Quests ${s.questsDone}/12   ·   ★ ${s.stamps}`, x + 28, y + 262);
+  ctx.fillText(`Time ${clockText(s)}   ·   Quests ${s.questsDone}/18   ·   ★ ${s.stamps}`, x + 28, y + 262);
   ctx.fillStyle = "#2e7d8c"; ctx.font = "800 18px system-ui, sans-serif";
   ctx.fillText(`Next: ${currentQuest(s).title} →`, x + 28, y + 288);
 }
