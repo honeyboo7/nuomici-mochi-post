@@ -1,4 +1,4 @@
-# Mochi Post: The Wind Picks Your Route — 54s gust fronts flip the fastest route mid-flight · 2-region archipelago, glide/cart/foot, 6 working landmarks, 12 quests, 18 gathers
+# Mochi Post: The Wind Picks Your Route — 54s gust fronts flip the fastest route mid-flight · 3-region archipelago, glide/cart/foot, 8 working landmarks, 18 quests, 27 gathers
 
 [![make.fun · best-open-world-game-20261224-0000](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/honeyboo7/nuomici-mochi-post/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
@@ -44,22 +44,27 @@ first, so each front is a choice:
   still works while the front passes.
 - **Behind the front the wind has flipped** most of the way round, so the
   route that was fastest can become the slowest: glide-vs-walk order
-  reverses and the cards recompute live. Recipients wave at the post office
-  and lighthouse doors when you arrive.
+  reverses and the cards recompute live. A named keeper waves at every landmark door,
+  and keeper Bram's gust hint is relayed on the HUD.
 
 ## World (all numbers implemented and tested)
 
-- **2 zones** — Westwind Isles and Lantern Reach, plus distant island
-  silhouettes on the horizon.
-- **6 functional landmarks** — Mochi Post Office (pick up parcels),
-  Windmill Hill (turn the wind a quarter round), Bell Tower (ring to open
-  the rope-bridge shortcut), Lantern Lighthouse (light it to reveal
-  routes), Sun Gate (festival lanterns), Waterfall Isle (mist melons).
-- **12 quests from 3 templates** — deliver / gather / light, chained so
+- **3 regions** — Westwind Isles, Lantern Reach and the southern Sunfall
+  Reach (Sun Gate, Waterfall Isle, Coral Harbor, Kite Roost), colour-coded
+  on the minimap.
+- **8 functional landmarks** — Mochi Post Office (pick up parcels),
+  Windmill Hill (keeper Bram reads the next gust; turn the wind a quarter
+  round), Bell Tower (ring to open the rope-bridge shortcut), Lantern
+  Lighthouse (light it to reveal routes), Sun Gate (opens the Sunfall
+  shortcut only in an east tailwind or a passing gust), Waterfall Isle
+  (mist-melon gather bonus: double stamps in the spray), Coral Harbor
+  (barge carries you and the cart to Kite Roost), Kite Roost (kite launch
+  into a glide). Every landmark has a named keeper who waves at the door.
+- **18 quests from 3 templates** — deliver / gather / light, chained so
   each completion turns the wind for the next leg.
 - **3 traversal modes** — glide / cart / walk, switchable anywhere you can
   land.
-- **18 gather nodes** scattered along the routes the glide skips.
+- **27 gather nodes** scattered along the routes the glide skips.
 
 ## Controls
 
@@ -78,7 +83,8 @@ node serve.ts   # then open http://localhost:8080
 ```
 
 `?shot=1..4` renders the four deterministic screenshot states (decision
-fork with gust incoming → cart leg → riding the gust front → delivered),
+fork with gust incoming → cart through Sunfall Reach → riding the gust
+front → delivered),
 staged through real engine steps.
 
 ## Layout
