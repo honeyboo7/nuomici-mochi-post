@@ -71,6 +71,23 @@ export const MODES = {
 };
 export const MODE_ORDER = ["glide", "cart", "walk"];
 
+// Gust fronts: on a deterministic schedule a front sweeps downwind across
+// the archipelago. Inside the front band the wind surges along the front's
+// travel direction (ride it and glide flies); behind the front the wind has
+// flipped to the incoming direction, so the best route for the next leg can
+// reverse. Warning phase lets the player choose: launch and ride the gust,
+// or stay low and gather while it passes.
+export const GUST = {
+  period: 54,      // seconds of play per gust cycle
+  warningAt: 36,   // cycle second the "gust incoming" warning starts
+  sweepAt: 44,     // cycle second the front enters the world
+  sweepDur: 10,    // seconds for the front to cross the whole map
+  width: 320,      // front band width, world units
+  surge: 78,       // extra glide speed inside the band, aligned with it
+  bandStrength: 1.65,
+  behindStrength: 1.3,
+};
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
 
@@ -110,6 +127,13 @@ export function createGame() {
     takenNodes: new Set(), routeTaken: [], legStartMin: null,
     message: "Pick up the parcel at the Post Office (E)",
     finished: false,
+    // Gust-front state; advanced by updateGust() from the main loop.
+    playSec: 0,
+    gust: {
+      phase: "calm", cycle: 0, frontPos: -9999, dir: -0.32,
+      incomingAngle: -0.32 + Math.PI, secondsTo: GUST.sweepAt, flips: 0,
+    },
+    gustAppliedCycle: -1,
   };
 }
 
@@ -119,14 +143,113 @@ export function destination(s) {
   return landmark(s.carrying || q.template !== "deliver" ? q.to : q.from);
 }
 
+// --- Gust fronts -------------------------------------------------------
+// Projection of a point onto the front's travel axis (world centre = 0).
+function gustProj(s, x, y) {
+  return (x - WORLD.w / 2) * Math.cos(s.gust.dir) + (y - WORLD.h / 2) * Math.sin(s.gust.dir);
+}
+export function inGustBand(s, x = s.x, y = s.y) {
+  return s.gust.phase === "sweep" && Math.abs(gustProj(s, x, y) - s.gust.frontPos) <= GUST.width / 2;
+}
+// The wind actually blowing at a point: surge inside the front band, the
+// flipped incoming wind behind it, the old wind ahead of it.
+export function effectiveWind(s, x = s.x, y = s.y) {
+  if (s.gust.phase === "sweep") {
+    const p = gustProj(s, x, y);
+    if (Math.abs(p - s.gust.frontPos) <= GUST.width / 2)
+      return { angle: s.gust.dir, strength: GUST.bandStrength, inBand: true, behind: false };
+    if (p < s.gust.frontPos)
+      return { angle: s.gust.incomingAngle, strength: GUST.behindStrength, inBand: false, behind: true };
+  }
+  return { angle: s.windAngle, strength: s.windStrength, inBand: false, behind: false };
+}
+
+// Deterministic schedule: same play time, same gust, every run.
+export function gustScheduleAt(playSec) {
+  const cycle = Math.floor(playSec / GUST.period);
+  const t = playSec - cycle * GUST.period;
+  const phase = t >= GUST.sweepAt ? "sweep" : t >= GUST.warningAt ? "warning" : "calm";
+  return { cycle, t, phase, secondsTo: Math.max(0, GUST.sweepAt - t) };
+}
+
+function applyGustFlip(s) {
+  s.windAngle = s.gust.incomingAngle;
+  s.windStrength = GUST.behindStrength;
+  s.leg += 1;
+  s.gust.flips += 1;
+  s.gustAppliedCycle = s.gust.cycle;
+  s.message = "The gust has passed — the wind has flipped!";
+}
+
+// Advance play time and the gust front. Called every frame by the main loop
+// (and directly by tests). Steps internally so transitions fire exactly once.
+export function updateGust(s, dt) {
+  if (dt <= 0) return s.gust;
+  let left = dt;
+  while (left > 0) {
+    const step = Math.min(left, 0.1);
+    left -= step;
+    const before = s.gust.phase;
+    s.playSec += step;
+    const sch = gustScheduleAt(s.playSec);
+    if (sch.cycle !== s.gust.cycle && s.gust.phase === "sweep" && s.gustAppliedCycle !== s.gust.cycle)
+      applyGustFlip(s); // front finished crossing during this step
+    s.gust.cycle = sch.cycle;
+    s.gust.phase = sch.phase;
+    s.gust.secondsTo = sch.secondsTo;
+    if (sch.phase === "warning" && before === "calm") {
+      // Front will travel downwind; behind it the wind flips most of the
+      // way round (deterministic wobble per cycle, never a full repeat).
+      s.gust.dir = s.windAngle;
+      s.gust.incomingAngle = s.windAngle + Math.PI * (0.88 + ((sch.cycle * 29) % 5) * 0.05);
+      s.message = "Gust incoming — ride it, or stay low and gather?";
+    }
+    if (sch.phase === "sweep") {
+      if (before !== "sweep") s.message = "GUST FRONT — wind flipping! Ride the surge!";
+      const u = (sch.t - GUST.sweepAt) / GUST.sweepDur;
+      s.gust.frontPos = -1550 + 3100 * u;
+    } else {
+      s.gust.frontPos = -9999;
+    }
+  }
+  return s.gust;
+}
+
+// Pose a gust for screenshot staging / tests: front centred on (x,y),
+// travelling along `dir`, flipping the wind behind it.
+export function forceGust(s, { x = s.x, y = s.y, dir = s.windAngle } = {}) {
+  s.gust.phase = "sweep";
+  s.gust.dir = dir;
+  s.gust.incomingAngle = dir + Math.PI * 0.94;
+  s.gust.frontPos = gustProj(s, x, y);
+  s.gust.secondsTo = 0;
+  return s.gust;
+}
+export function forceGustWarning(s, secondsTo = 4) {
+  s.gust.phase = "warning";
+  s.gust.dir = s.windAngle;
+  s.gust.incomingAngle = s.windAngle + Math.PI * 0.94;
+  s.gust.frontPos = -9999;
+  s.gust.secondsTo = secondsTo;
+  return s.gust;
+}
+
 // Wind component along a travel direction: +1 full tailwind, -1 full headwind.
-export function windAlong(s, angle) { return Math.cos(angle - s.windAngle) * s.windStrength; }
+export function windAlong(s, angle, x = s.x, y = s.y) {
+  const w = effectiveWind(s, x, y);
+  return Math.cos(angle - w.angle) * w.strength;
+}
 
 // Effective speed of a mode heading `angle` from (x,y). The heart of the hook.
 export function modeSpeed(s, modeId, angle, x = s.x, y = s.y) {
-  if (modeId === "glide") return Math.max(45, MODES.glide.base + windAlong(s, angle) * 115);
+  if (modeId === "glide") {
+    let v = MODES.glide.base + windAlong(s, angle, x, y) * 115;
+    if (inGustBand(s, x, y)) // riding the front: surge along its travel
+      v += GUST.surge * Math.max(0, Math.cos(angle - s.gust.dir));
+    return Math.max(45, v);
+  }
   if (modeId === "cart") return onRoad(x, y, s.shortcutOpen) ? MODES.cart.base : MODES.cart.offRoad;
-  return MODES.walk.base + windAlong(s, angle) * 10; // wind barely helps on foot
+  return MODES.walk.base + windAlong(s, angle, x, y) * 10; // wind barely helps on foot
 }
 
 // Numbered route cards for the current destination. Honest estimates:
@@ -147,7 +270,9 @@ export function routeOptions(s) {
     let seconds, note;
     if (id === "glide") {
       seconds = straight / modeSpeed(s, "glide", angle);
-      note = gathersOnWay ? `skips ${gathersOnWay} gather${gathersOnWay > 1 ? "s" : ""}` : "over the water";
+      note = inGustBand(s) ? "riding the gust!"
+        : s.gust.phase === "warning" ? "gust incoming"
+        : gathersOnWay ? `skips ${gathersOnWay} gather${gathersOnWay > 1 ? "s" : ""}` : "over the water";
     } else if (id === "cart") {
       seconds = roadDist / MODES.cart.base;
       note = s.shortcutOpen ? "shortcut open" : "no gathering";
@@ -290,4 +415,5 @@ export const VOLUME = {
   zones: ZONES.length, landmarks: LANDMARKS.length, quests: QUESTS.length,
   templates: [...new Set(QUESTS.map((q) => q.template))].length,
   modes: MODE_ORDER.length, gatherNodes: GATHER_NODES.length,
+  gustPeriodSec: GUST.period,
 };

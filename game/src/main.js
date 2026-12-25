@@ -2,7 +2,7 @@
 // Shot states are built through real engine steps (pick up, gather, deliver);
 // only clock/position/wind are posed so the four frames tell one timeline:
 // 17:42 decision fork -> 17:51 cart leg -> 17:58 tailwind glide -> 18:04 delivered.
-import { createGame, interact, move, setMode, landmark } from "./engine.js";
+import { createGame, interact, move, setMode, landmark, updateGust, forceGust, forceGustWarning } from "./engine.js";
 import { draw } from "./render.js";
 
 const canvas = document.getElementById("game");
@@ -21,7 +21,7 @@ resize();
 const params = new URLSearchParams(location.search);
 const shot = Number(params.get("shot") || 0);
 const s = createGame();
-const view = { camX: s.x, camY: s.y, zoom: 1.0, shot, showCards: false, help: !shot };
+const view = { camX: s.x, camY: s.y, zoom: 1.0, shot, showCards: false, help: !shot, clean: params.get("clean") === "1" };
 
 const GROUND_TO_LIGHT = [[700, 640], [860, 625], [1045, 600], [1250, 540], [1450, 475], [1685, 425]];
 
@@ -43,9 +43,13 @@ function stageShot(n) {
     // ground road forking east below, four landmarks in frame.
     s.x = 700; s.y = 640; s.facing = -0.24;
     setMode(s, "glide");
-    view.camX = 1100; view.camY = 590; view.zoom = 0.66;
+    view.camX = 1120; view.camY = 605; view.zoom = 0.57; // pulled back: world fills frame, hero at the fork
     view.showCards = true; view.groundRoute = GROUND_TO_LIGHT;
+    forceGustWarning(s, 4); // a gust front is minutes out: ride it or gather?
     s.message = "Wind to the lighthouse — glide fast, or stay low and gather?";
+    if (view.clean) { // Variant B: closer fork camera, hero vs lighthouse focal pair
+      view.camX = 1124; view.camY = 575; view.zoom = 0.66; s.message = "";
+    }
   } else if (n === 2) {
     // Cart leg on the windmill->bell road; gathered a third stamp on the way.
     s.x = 640; s.y = 350; s.mode = "walk"; interact(s); // gather (+1 stamp)
@@ -56,14 +60,16 @@ function stageShot(n) {
     view.groundRoute = [[820, 560], [920, 520], [1045, 600], [1250, 540], [1450, 475], [1685, 425]];
     s.message = "CART on the road: fast on flat ground, but no gathering";
   } else if (n === 3) {
-    // Tailwind glide over the water, lighthouse ahead, ribbons streaming.
+    // Gust front sweeping through: courier riding the surge band toward the
+    // lighthouse, front diagonal across the frame, wind flipping behind her.
     s.stamps = 3;
     s.x = 1360; s.y = 505; s.facing = -0.3;
     setMode(s, "glide");
+    forceGust(s, { x: s.x, y: s.y, dir: -0.58 }); // diagonal front across the frame
     s.clockMin = 17 * 60 + 58;
     view.camX = 1470; view.camY = 480; view.zoom = 0.92;
     view.groundRoute = [[1250, 540], [1450, 475], [1685, 425]];
-    s.message = "TAILWIND! Glide speed surges — but nothing to gather up here";
+    s.message = "GUST FRONT — wind flipping! Ride the surge east!";
   } else if (n === 4) {
     // Delivery settlement at the lit lighthouse, via real interact().
     s.stamps = 3; s.routeTaken = ["cart", "glide"];
@@ -75,7 +81,7 @@ function stageShot(n) {
     view.celebrate = true;
     view.settlement = {
       line: "Lighthouse lit — routes revealed",
-      route: "CART → GLIDE · tailwind leg",
+      route: "CART → GLIDE · gust leg",
     };
   }
 }
@@ -101,6 +107,7 @@ if (shot >= 1 && shot <= 4) {
   let last = performance.now(), t = 0;
   const frame = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+    updateGust(s, dt); // gust fronts sweep on their deterministic schedule
     let dx = 0, dy = 0;
     if (keys.has("a") || keys.has("arrowleft")) dx -= 1;
     if (keys.has("d") || keys.has("arrowright")) dx += 1;

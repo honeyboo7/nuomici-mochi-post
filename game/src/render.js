@@ -1,7 +1,8 @@
 // Canvas renderer: sunset archipelago, one low western sun, layered density.
 import {
-  WORLD, ISLANDS, ROADS, SHORTCUT_ROAD, LANDMARKS, GATHER_NODES,
+  WORLD, ISLANDS, ROADS, SHORTCUT_ROAD, LANDMARKS, GATHER_NODES, GUST,
   currentQuest, destination, routeOptions, clockText, onLand, roadDistance, landmark,
+  effectiveWind, inGustBand,
 } from "./engine.js";
 
 // Deterministic PRNG so decor is identical every load / screenshot.
@@ -37,6 +38,10 @@ const REEFS = [[1365, 765, 58, 24], [1545, 845, 44, 18], [1765, 735, 66, 26], [1
 // Roadside furniture: lamps, mailboxes and fence runs along the roads.
 const LAMPS = [[610, 655], [790, 612], [960, 592], [1160, 562], [1360, 500], [470, 535], [665, 462], [1015, 760], [1160, 1042], [1560, 1018]];
 const MAILBOXES = [[735, 672], [1085, 638], [1305, 568], [520, 430], [1005, 955], [1710, 520]];
+// Channel furniture for the open water: buoys, a plank dock, reed beds.
+const BUOYS = [[1150, 885], [1305, 905], [1460, 805], [1385, 705], [1565, 745], [905, 905], [1830, 700]];
+const DOCKS = [[1615, 655, -0.5], [1195, 815, 0.35]];
+const REEDS = [[1240, 955], [1435, 915], [1485, 795], [1330, 790], [1720, 810], [980, 960]];
 const FENCES = [[[560, 668], [700, 650]], [[880, 640], [1010, 622]], [[1120, 585], [1240, 548]], [[400, 585], [455, 500]]];
 
 let grain = null;
@@ -58,30 +63,33 @@ export function draw(ctx, W, H, s, t, view) {
   const S = zoom; // world->screen scale
   const inView = (x, y, m = 160) => { const px = X(x), py = Y(y); return px > -m && px < W + m && py > -m && py < H + m; };
 
-  drawWater(ctx, W, H, X, Y, S, t);
-  drawIslands(ctx, X, Y, S);
-  drawRoads(ctx, X, Y, S, s);
-  drawGatherNodes(ctx, X, Y, S, s, t);
-  drawRoadside(ctx, X, Y, S, t);
+  drawWater(ctx, W, H, X, Y, S, t, view);
+  drawIslands(ctx, X, Y, S, view);
+  if (view.clean) drawHybridGrass(ctx, X, Y, S, t);
+  drawRoads(ctx, X, Y, S, s, view);
+  if (!view.clean) { drawGatherNodes(ctx, X, Y, S, s, t); drawRoadside(ctx, X, Y, S, t); }
   if (!view.settlement) drawRoutes(ctx, X, Y, S, s, t, view);
-  drawTuftsFlowers(ctx, X, Y, S, s, t, inView);
+  ctx.save(); if (view.clean) ctx.globalAlpha = 0.5; drawTuftsFlowers(ctx, X, Y, S, s, t, inView); ctx.restore();
+  drawGustBand(ctx, W, H, X, Y, S, s, t);
 
   // Painter's order: decor, landmarks and the courier sorted by ground y.
   const actors = [];
-  for (const tr of TREES) if (inView(tr.x, tr.y)) actors.push({ y: tr.y, f: () => drawTree(ctx, X(tr.x), Y(tr.y), S * tr.s, tr) });
-  for (const h of HOUSES) if (inView(h.x, h.y)) actors.push({ y: h.y, f: () => drawHouse(ctx, X(h.x), Y(h.y), S * h.s, h) });
-  for (const l of LANDMARKS) if (inView(l.x, l.y, 320)) actors.push({ y: l.y + 6, f: () => drawLandmark(ctx, X(l.x), Y(l.y), S, l, s, t) });
+  TREES.forEach((tr, i) => { if (inView(tr.x, tr.y) && (!view.clean || i % 2 === 0)) actors.push({ y: tr.y, f: () => drawTree(ctx, X(tr.x), Y(tr.y), S * tr.s, tr) }); });
+  HOUSES.forEach((h, i) => { if (inView(h.x, h.y) && (!view.clean || i % 3 === 1)) actors.push({ y: h.y, f: () => drawHouse(ctx, X(h.x), Y(h.y), S * h.s, h) }); });
+  for (const l of LANDMARKS) if (inView(l.x, l.y, 320) && (!view.clean || l.id === "bell" || l.id === "lighthouse")) actors.push({ y: l.y + 6, f: () => drawLandmark(ctx, X(l.x), Y(l.y), S * (view.shot === 1 && !view.clean && l.id === "windmill" ? 1.38 : 1), l, s, t) });
   actors.push({ y: s.y + 8, f: () => drawCourier(ctx, X(s.x), Y(s.y), S, s, t, view) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.f());
 
-  if (!view.settlement) drawBeacon(ctx, X, Y, S, s, t);
+  if (!view.settlement) { drawBeacon(ctx, X, Y, S, s, t); drawArcLaunch(ctx, X, Y, S, s, view, t); }
+  drawDepthFog(ctx, W, H);
   drawWind(ctx, W, H, X, Y, S, s, t, view);
   drawLabels(ctx, X, Y, S, inView, view);
   if (view.celebrate) drawPetals(ctx, W, H, t);
 
   // Warm grade + vignette + grain.
-  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
-  vg.addColorStop(0, "rgba(255,150,80,0.05)"); vg.addColorStop(1, "rgba(24,10,48,0.42)");
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.36, W / 2, H / 2, H * 0.92);
+  vg.addColorStop(0, "rgba(255,150,80,0.05)"); vg.addColorStop(0.72, "rgba(24,10,48,0.16)");
+  vg.addColorStop(1, "rgba(18,8,42,0.52)");
   ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
   ctx.save(); ctx.globalAlpha = 0.045; ctx.globalCompositeOperation = "overlay";
   ctx.fillStyle = ctx.createPattern(grain, "repeat"); ctx.fillRect(0, 0, W, H); ctx.restore();
@@ -89,7 +97,23 @@ export function draw(ctx, W, H, s, t, view) {
   drawHUD(ctx, W, H, s, t, view);
 }
 
-function drawWater(ctx, W, H, X, Y, S, t) {
+// Pseudo-depth: distant (top) world hazes toward the sunset sky, foreground
+// (bottom) deepens — breaks the flat miniature-board read in every shot.
+function drawDepthFog(ctx, W, H) {
+  const fog = ctx.createLinearGradient(0, 0, 0, H);
+  fog.addColorStop(0, "rgba(196,172,228,0.20)");
+  fog.addColorStop(0.34, "rgba(196,172,228,0.07)");
+  fog.addColorStop(0.55, "rgba(196,172,228,0)");
+  fog.addColorStop(0.82, "rgba(22,12,52,0.05)");
+  fog.addColorStop(1, "rgba(22,12,52,0.24)");
+  ctx.fillStyle = fog; ctx.fillRect(0, 0, W, H);
+  // Warm haze band on the horizon line itself.
+  const hz = ctx.createLinearGradient(0, 0, 0, H * 0.3);
+  hz.addColorStop(0, "rgba(255,178,128,0.13)"); hz.addColorStop(1, "rgba(255,178,128,0)");
+  ctx.fillStyle = hz; ctx.fillRect(0, 0, W, H * 0.3);
+}
+
+function drawWater(ctx, W, H, X, Y, S, t, view) {
   const g = ctx.createLinearGradient(0, 0, W, H);
   g.addColorStop(0, "#4a3484"); g.addColorStop(0.38, "#21597e");
   g.addColorStop(0.72, "#17707e"); g.addColorStop(1, "#12486a");
@@ -127,11 +151,128 @@ function drawWater(ctx, W, H, X, Y, S, t) {
     ctx.fillStyle = "rgba(255,190,150,0.35)";
     ctx.beginPath(); ctx.ellipse(px - 4 * S, py - 3 * S, 9 * S * r.s, 4 * S * r.s, 0.3, 0, 6.29); ctx.fill();
   }
-  drawReefs(ctx, X, Y, S, t);
+  // Directional ripple strokes streaming east-north-east with the wind,
+  // longer/brighter in the foreground — water has a grain, not just glitter.
+  ctx.lineCap = "round";
+  for (const sp of SPARKLES) {
+    const px = X(sp.x), py = Y(sp.y);
+    if (px < -30 || px > W + 30 || py < -10 || py > H + 10 || onLand(sp.x, sp.y)) continue;
+    const fg = Math.max(0, Math.min(1, py / H));
+    const len = (13 + 26 * fg) * S * sp.s;
+    ctx.strokeStyle = `rgba(170,225,255,${0.10 + 0.20 * fg})`;
+    ctx.lineWidth = Math.max(1, (1.1 + 1.5 * fg) * S);
+    ctx.beginPath();
+    ctx.moveTo(px - len / 2, py + len * 0.12);
+    ctx.quadraticCurveTo(px, py - len * 0.08, px + len / 2, py - len * 0.12);
+    ctx.stroke();
+  }
+  if (!view || !view.clean) { drawReefs(ctx, X, Y, S, t); drawChannelProps(ctx, X, Y, S, t); }
+  else { // Hybrid cover C: minimum water density — 1 reef, 2 buoys, 1 reed bed.
+    drawReefs(ctx, X, Y, S, t, [[1450, 800, 46, 19]]);
+    drawChannelProps(ctx, X, Y, S, t, { reeds: [[1660, 700]], docks: [], buoys: [[1240, 860], [1880, 730]] });
+  }
 }
 
-function drawReefs(ctx, X, Y, S, t) {
-  for (const [x, y, rx, ry] of REEFS) {
+// Hybrid cover C grass texture: 14 ground-hugging clusters total (bell 4,
+// falls 3, lighthouse 3, mill 2, home 2) — soft light/dark meadow patches
+// with flower dots and tuft strokes, low contrast so the focal line stays
+// hero -> gold arc -> lighthouse. No labels, no furniture.
+const HYBRID_GRASS = [
+  [950, 720, 1], [1150, 720, -1], [980, 800, -1], [1200, 640, 1],       // bell (center)
+  [1500, 900, 1], [1650, 880, -1], [1750, 950, 1],                      // falls (lower-right)
+  [1550, 350, -1], [1800, 500, 1], [1600, 520, 1],                      // lighthouse
+  [620, 380, 1], [480, 420, -1],                                        // mill
+  [250, 760, 1], [420, 820, -1],                                        // home
+];
+function drawHybridGrass(ctx, X, Y, S, t) {
+  HYBRID_GRASS.forEach(([x, y, tone], ci) => {
+    const px = X(x), py = Y(y);
+    // Soft meadow patch, alternating sunlit / shaded.
+    ctx.fillStyle = tone > 0 ? "rgba(255,224,150,0.20)" : "rgba(26,84,62,0.22)";
+    ctx.beginPath(); ctx.ellipse(px, py, 74 * S, 30 * S, ci % 2 ? 0.35 : -0.3, 0, 6.29); ctx.fill();
+    ctx.fillStyle = tone > 0 ? "rgba(190,230,140,0.16)" : "rgba(120,200,130,0.13)";
+    ctx.beginPath(); ctx.ellipse(px + 18 * S, py - 8 * S, 46 * S, 19 * S, -0.2, 0, 6.29); ctx.fill();
+    // Flower dots clustered on the patch.
+    const cols = ["#ffd166", "#ffabc4", "#fff3e0"];
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.399 + ci * 1.7, r = (10 + (i % 4) * 13) * S;
+      ctx.fillStyle = cols[(i + ci) % 3];
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath(); ctx.arc(px + Math.cos(a) * r * 1.7, py + Math.sin(a) * r * 0.62, 3.1 * S, 0, 6.29); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // A few grass tuft strokes leaning with the wind.
+    ctx.strokeStyle = "rgba(38,98,56,0.65)"; ctx.lineWidth = Math.max(1.3, 2.6 * S); ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const ox = ((i * 37 + ci * 19) % 90 - 45) * S, oy = ((i * 23 + ci * 11) % 34 - 17) * S;
+      const sway = Math.sin(t * 2.6 + x * 0.012 + i) * 3 * S;
+      ctx.moveTo(px + ox, py + oy);
+      ctx.quadraticCurveTo(px + ox + 5 * S, py + oy - 9 * S, px + ox + 11 * S + sway, py + oy - 17 * S);
+    }
+    ctx.stroke();
+  });
+}
+
+function drawChannelProps(ctx, X, Y, S, t, only) {
+  // Reed beds: clustered green blades with cattail heads at the waterline.
+  ctx.lineCap = "round";
+  for (const [x, y] of (only ? only.reeds : REEDS)) {
+    const px = X(x), py = Y(y);
+    if (px < -80 || px > 1360 || py < -40 || py > 760) continue;
+    ctx.strokeStyle = "rgba(150,220,240,0.4)"; ctx.lineWidth = Math.max(1.2, 2 * S);
+    ctx.beginPath(); ctx.ellipse(px, py + 5 * S, 44 * S, 11 * S, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+    for (let i = -5; i <= 5; i++) {
+      const bx = px + i * 7.5 * S, hgt = (34 + ((i * 37) % 17 + 17) % 17) * S;
+      const sway = Math.sin(t * 2.2 + x * 0.02 + i) * 3.4 * S + 5 * S;
+      ctx.strokeStyle = i % 2 ? "#3d8a5e" : "#57a86b"; ctx.lineWidth = Math.max(1.6, 3 * S);
+      ctx.beginPath(); ctx.moveTo(bx, py + 4 * S);
+      ctx.quadraticCurveTo(bx + sway * 0.4, py - hgt * 0.6, bx + sway, py - hgt); ctx.stroke();
+      if (i % 3 === 0) { ctx.fillStyle = "#7a4a36";
+        ctx.beginPath(); ctx.ellipse(bx + sway, py - hgt - 5 * S, 3 * S, 7 * S, 0.2, 0, 6.29); ctx.fill(); }
+    }
+  }
+  // Plank docks reaching into the channel, crates + a lantern post.
+  for (const [x, y, rot] of (only ? only.docks : DOCKS)) {
+    const px = X(x), py = Y(y);
+    if (px < -160 || px > 1440 || py < -80 || py > 800) continue;
+    ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+    ctx.fillStyle = "rgba(10,16,52,0.4)";
+    ctx.beginPath(); ctx.ellipse(8 * S, 14 * S, 78 * S, 17 * S, 0, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#9a6a42"; roundRect(ctx, -74 * S, -13 * S, 148 * S, 26 * S, 5 * S); ctx.fill();
+    ctx.strokeStyle = "#6e4630"; ctx.lineWidth = 2.6 * S;
+    for (let i = -6; i <= 6; i++) { ctx.beginPath(); ctx.moveTo(i * 11.5 * S, -13 * S); ctx.lineTo(i * 11.5 * S, 13 * S); ctx.stroke(); }
+    ctx.strokeStyle = "#54341f"; ctx.lineWidth = 5 * S;
+    for (const ox of [-66, 0, 66]) { ctx.beginPath(); ctx.moveTo(ox * S, 10 * S); ctx.lineTo(ox * S, 30 * S); ctx.stroke(); }
+    ctx.fillStyle = "#d9a05b"; roundRect(ctx, -58 * S, -36 * S, 30 * S, 24 * S, 3 * S); ctx.fill();
+    ctx.strokeStyle = "#8a5a30"; ctx.lineWidth = 2.6 * S;
+    ctx.beginPath(); ctx.moveTo(-43 * S, -36 * S); ctx.lineTo(-43 * S, -12 * S); ctx.stroke();
+    ctx.strokeStyle = "#4a3350"; ctx.lineWidth = 4 * S;
+    ctx.beginPath(); ctx.moveTo(62 * S, -10 * S); ctx.lineTo(62 * S, -56 * S); ctx.stroke();
+    const gl = ctx.createRadialGradient(62 * S, -62 * S, 2, 62 * S, -62 * S, 38 * S);
+    gl.addColorStop(0, "rgba(255,220,150,0.8)"); gl.addColorStop(1, "rgba(255,220,150,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(62 * S, -62 * S, 38 * S, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#ffd98a"; roundRect(ctx, 54 * S, -72 * S, 16 * S, 18 * S, 4 * S); ctx.fill();
+    ctx.restore();
+  }
+  // Striped channel buoys bobbing, each with a ripple ring.
+  for (const [x, y] of (only ? only.buoys : BUOYS)) {
+    const px = X(x), py = Y(y) + Math.sin(t * 2 + x * 0.013) * 2.6 * S;
+    if (px < -60 || px > 1340 || py < -60 || py > 780) continue;
+    ctx.strokeStyle = "rgba(190,235,255,0.5)"; ctx.lineWidth = Math.max(1.4, 2.4 * S);
+    ctx.beginPath(); ctx.ellipse(px, py + 12 * S, 30 * S, 9 * S, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+    ctx.fillStyle = "rgba(10,16,52,0.4)";
+    ctx.beginPath(); ctx.ellipse(px + 7 * S, py + 13 * S, 20 * S, 7 * S, 0, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#d95f57";
+    ctx.beginPath(); ctx.moveTo(px - 15 * S, py + 10 * S); ctx.lineTo(px - 6 * S, py - 22 * S);
+    ctx.lineTo(px + 6 * S, py - 22 * S); ctx.lineTo(px + 15 * S, py + 10 * S); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff7e6"; ctx.fillRect(px - 11.5 * S, py - 9 * S, 23 * S, 8 * S);
+    ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(px, py - 27 * S, 5.4 * S, 0, 6.29); ctx.fill();
+  }
+}
+
+function drawReefs(ctx, X, Y, S, t, only) {
+  for (const [x, y, rx, ry] of (only || REEFS)) {
     const px = X(x), py = Y(y);
     if (px < -140 || px > 1420 || py < -80 || py > 800) continue;
     // Ripple rings.
@@ -211,7 +352,7 @@ function islandPath(ctx, X, Y, i, grow = 0) {
   }
   ctx.closePath();
 }
-function drawIslands(ctx, X, Y, S) {
+function drawIslands(ctx, X, Y, S, view) {
   for (const i of ISLANDS) {
     // Drop shadow into the water (sun low in the west -> shadow east).
     ctx.save(); ctx.translate(26 * S, 20 * S);
@@ -232,6 +373,16 @@ function drawIslands(ctx, X, Y, S) {
     ctx.beginPath(); ctx.ellipse(X(i.cx - i.rx * 0.3), Y(i.cy - i.ry * 0.25), i.rx * 0.42 * S, i.ry * 0.34 * S, -0.3, 0, 6.29); ctx.fill();
     ctx.fillStyle = "rgba(30,90,70,0.20)";
     ctx.beginPath(); ctx.ellipse(X(i.cx + i.rx * 0.35), Y(i.cy + i.ry * 0.3), i.rx * 0.36 * S, i.ry * 0.3 * S, 0.4, 0, 6.29); ctx.fill();
+    // Aerial perspective per island: far (north of camera) islands wash
+    // toward lavender sky, near (south) islands deepen — scale, not a board.
+    const rel = view ? (i.cy - view.camY) / 620 : 0;
+    if (rel < -0.08) {
+      ctx.fillStyle = `rgba(198,178,232,${Math.min(0.30, -rel * 0.36)})`;
+      islandPath(ctx, X, Y, i, 4); ctx.fill();
+    } else if (rel > 0.25) {
+      ctx.fillStyle = `rgba(24,14,54,${Math.min(0.22, (rel - 0.25) * 0.3)})`;
+      islandPath(ctx, X, Y, i, 4); ctx.fill();
+    }
   }
 }
 
@@ -241,15 +392,17 @@ function strokeRoad(ctx, X, Y, pts, width, style, dash = []) {
   pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
   ctx.stroke(); ctx.setLineDash([]);
 }
-function drawRoads(ctx, X, Y, S, s) {
-  const roads = s.shortcutOpen ? [...ROADS, SHORTCUT_ROAD] : ROADS;
+function drawRoads(ctx, X, Y, S, s, view) {
+  const clean = view && view.clean;
+  // Clean cover: only the fork story roads (post->bell->lighthouse), slimmer.
+  const roads = clean ? [ROADS[0], ROADS[3]] : s.shortcutOpen ? [...ROADS, SHORTCUT_ROAD] : ROADS;
   for (const road of roads) {
-    strokeRoad(ctx, X, Y, road, 30 * S, "rgba(90,55,60,0.55)");           // bridge shadow / road bed
-    strokeRoad(ctx, X, Y, road, 24 * S, "#e8c491");                        // sandy road
-    strokeRoad(ctx, X, Y, road, 24 * S, "rgba(255,240,200,0.25)", [2 * S, 26 * S]); // plank ticks
-    strokeRoad(ctx, X, Y, road, 3 * S, "rgba(150,100,70,0.7)", [14 * S, 18 * S]);   // centre dashes
+    strokeRoad(ctx, X, Y, road, (clean ? 20 : 30) * S, "rgba(90,55,60,0.55)");
+    strokeRoad(ctx, X, Y, road, (clean ? 15 : 24) * S, "#e8c491");
+    if (!clean) strokeRoad(ctx, X, Y, road, 24 * S, "rgba(255,240,200,0.25)", [2 * S, 26 * S]);
+    strokeRoad(ctx, X, Y, road, 3 * S, "rgba(150,100,70,0.7)", [14 * S, 18 * S]);
   }
-  if (!s.shortcutOpen) { // the un-opened rope bridge: faint posts + dashed hint
+  if (!clean && !s.shortcutOpen) { // the un-opened rope bridge: faint posts + dashed hint
     strokeRoad(ctx, X, Y, SHORTCUT_ROAD, 4 * S, "rgba(255,255,255,0.28)", [3 * S, 12 * S]);
   }
 }
@@ -282,11 +435,45 @@ function drawGatherNodes(ctx, X, Y, S, s, t) {
   }
 }
 
-// Hero scale: the courier is the subject, biggest on the cover fork.
+// Hero scale: courier reads at thumbnail size but the world stays bigger
+// than her — cover hero ~70% of the v2 screen size after the pull-back.
 const glideLift = (S) => 97 * S; // fixed altitude, independent of hero scale
 function courierScale(S, view) {
-  const hero = !view || !view.shot ? 1.18 : view.shot === 1 ? 1.68 : view.shot === 4 ? 1.22 : 1.3;
+  const hero = view && view.clean ? 1.45 : !view || !view.shot ? 1.18 : view.shot === 1 ? 1.35 : view.shot === 4 ? 1.22 : 1.3;
   return S * 1.52 * hero;
+}
+
+// Courier body motion, shared by drawCourier and the launch dot so the dot
+// rides the exact same bob/lean transform as the body it sits on.
+const courierBob = (s, t, k) => s.mode === "glide"
+  ? Math.sin(t * 2.2) * 5 * k
+  : Math.abs(Math.sin(t * 7)) * (s.mode === "walk" ? 3.4 : 1.6) * k;
+const courierLean = (s, view) => clamp(Math.cos(s.facing), -1, 1) * (view && view.clean ? 0.30 : 0.17);
+
+// THE gold launch dot: one coordinate, defined in courier-local body space
+// (front/east edge at strap height) and pushed through the body's own
+// scale + bob + lean + lift transform. The glide arc's start point IS this
+// coordinate (drawRoutes calls launchDot for its moveTo) and the dot glyph
+// is drawn at this same coordinate (drawArcLaunch) — there is no second,
+// hand-placed offset anywhere, so rescaling the hero can never detach the
+// arc from the dot.
+const LAUNCH_LOCAL = [30, 2]; // body-local units, multiplied by courierScale
+function launchDot(X, Y, S, s, view, t) {
+  const k = courierScale(S, view);
+  const lift = s.mode === "glide" ? glideLift(S) : 0;
+  const cy = Y(s.y) - 34 * k - lift - courierBob(s, t, k); // body centre, as in drawCourier
+  const lean = courierLean(s, view), cos = Math.cos(lean), sin = Math.sin(lean);
+  const [lx, ly] = LAUNCH_LOCAL;
+  return [X(s.x) + (lx * cos - ly * sin) * k, cy + (lx * sin + ly * cos) * k];
+}
+// Launch node re-drawn after the actors so the arc visibly starts ON her.
+function drawArcLaunch(ctx, X, Y, S, s, view, t) {
+  const [ax, ay] = launchDot(X, Y, S, s, view, t);
+  ctx.save();
+  ctx.fillStyle = "#ffd166"; ctx.strokeStyle = "#fff3dc"; ctx.lineWidth = Math.max(2, 3 * S);
+  ctx.shadowColor = "rgba(255,170,60,0.9)"; ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.arc(ax, ay, Math.max(5, 8 * S), 0, 6.29); ctx.fill(); ctx.stroke();
+  ctx.restore();
 }
 
 function drawRoutes(ctx, X, Y, S, s, t, view) {
@@ -299,8 +486,7 @@ function drawRoutes(ctx, X, Y, S, s, t, view) {
   ctx.restore();
   // Glide arc (dashed gold, bowed up over the water) with chevrons. It starts
   // exactly at the courier's body so the choice reads as "from me, that way".
-  const k = courierScale(S, view);
-  const ax = X(s.x), ay = Y(s.y) - 34 * k - (s.mode === "glide" ? glideLift(S) : 0);
+  const [ax, ay] = launchDot(X, Y, S, s, view, t); // arc start === launch dot
   const bx = X(d.x), by = Y(d.y) - 70 * S;
   // Start ring at the courier's feet, on the fork.
   ctx.save();
@@ -312,7 +498,7 @@ function drawRoutes(ctx, X, Y, S, s, t, view) {
   ctx.restore();
   const mx = (ax + bx) / 2, my = Math.min(ay, by) - Math.hypot(bx - ax, by - ay) * 0.24;
   ctx.save();
-  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = Math.max(5, 10 * S); ctx.lineCap = "round";
+  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = Math.max(5, (view.clean ? 13 : 10) * S); ctx.lineCap = "round";
   ctx.setLineDash([18 * S, 14 * S]); ctx.lineDashOffset = -t * 46 * S;
   ctx.shadowColor = "rgba(255,170,60,0.8)"; ctx.shadowBlur = 16;
   ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(mx, my, bx, by); ctx.stroke();
@@ -328,7 +514,7 @@ function drawRoutes(ctx, X, Y, S, s, t, view) {
   ctx.stroke();
   ctx.fillStyle = "#ffd166";
   ctx.beginPath(); ctx.arc(ax, ay, Math.max(4, 7 * S), 0, 6.29); ctx.fill();
-  for (const u of [0.3, 0.55, 0.8]) {
+  for (const u of (view.clean ? [0.45, 0.75] : [0.3, 0.55, 0.8])) {
     const px = (1 - u) ** 2 * ax + 2 * (1 - u) * u * mx + u ** 2 * bx;
     const py = (1 - u) ** 2 * ay + 2 * (1 - u) * u * my + u ** 2 * by;
     const tx = 2 * (1 - u) * (mx - ax) + 2 * u * (bx - mx), ty = 2 * (1 - u) * (my - ay) + 2 * u * (by - my);
@@ -343,14 +529,107 @@ function drawRoutes(ctx, X, Y, S, s, t, view) {
   ctx.restore();
 }
 
+// Gust front: a diagonal wave band sweeping across islands and water.
+// Bright leading edge, chevrons pointing along travel, ripple arcs and a
+// petal burst riding the front — the flip is visible in a still frame.
+function drawGustBand(ctx, W, H, X, Y, S, s, t) {
+  if (s.gust.phase !== "sweep") return;
+  const dir = s.gust.dir, ux = Math.cos(dir), uy = Math.sin(dir);
+  const cxw = WORLD.w / 2 + ux * s.gust.frontPos, cyw = WORLD.h / 2 + uy * s.gust.frontPos;
+  const cx = X(cxw), cy = Y(cyw);
+  const pxv = -uy, pyv = ux * 0.94; // perpendicular, screen-ish
+  const halfLen = Math.hypot(W, H) * 0.72, halfWid = (GUST.width / 2) * S;
+  ctx.save();
+  // Band body: soft white-pink wash, strongest at the leading edge.
+  const grad = ctx.createLinearGradient(cx - ux * halfWid, cy - uy * halfWid * 0.94,
+    cx + ux * halfWid, cy + uy * halfWid * 0.94);
+  grad.addColorStop(0, "rgba(170,225,245,0.04)");
+  grad.addColorStop(0.62, "rgba(190,238,250,0.16)");
+  grad.addColorStop(0.88, "rgba(215,248,255,0.30)");
+  grad.addColorStop(1, "rgba(215,248,255,0.03)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(cx - ux * halfWid - pxv * halfLen, cy - uy * halfWid * 0.94 - pyv * halfLen);
+  ctx.lineTo(cx + ux * halfWid - pxv * halfLen, cy + uy * halfWid * 0.94 - pyv * halfLen);
+  ctx.lineTo(cx + ux * halfWid + pxv * halfLen, cy + uy * halfWid * 0.94 + pyv * halfLen);
+  ctx.lineTo(cx - ux * halfWid + pxv * halfLen, cy - uy * halfWid * 0.94 + pyv * halfLen);
+  ctx.closePath(); ctx.fill();
+  // Wavy leading-edge lines (grass-wave crest + water ripple line).
+  for (const [off, alpha, lw] of [[0.86, 0.78, 6.4], [0.55, 0.48, 4.6], [0.18, 0.34, 3.8], [-0.35, 0.24, 3.8]]) {
+    ctx.strokeStyle = `rgba(205,244,255,${alpha})`;
+    ctx.lineWidth = Math.max(2, lw * S); ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let u = -1; u <= 1.001; u += 0.04) {
+      const along = u * halfLen;
+      const wob = Math.sin(u * 11 - t * 7 + off * 9) * 38 * S + Math.sin(u * 23 - t * 11) * 12 * S;
+      const ex = cx + ux * (off * halfWid + wob) + pxv * along;
+      const ey = cy + uy * (off * halfWid + wob) * 0.94 + pyv * along;
+      u === -1 ? ctx.moveTo(ex, ey) : ctx.lineTo(ex, ey);
+    }
+    ctx.stroke();
+  }
+  // Chevrons inside the band, all pointing along the front's travel.
+  ctx.strokeStyle = "rgba(205,244,255,0.8)"; ctx.lineWidth = Math.max(3.6, 7.6 * S);
+  for (let i = -3; i <= 3; i++) {
+    const along = i * 172 * S + Math.sin(t * 3 + i * 1.7) * 10 * S;
+    const bx = cx + pxv * along, by = cy + pyv * along, r = 32 * S;
+    ctx.beginPath();
+    ctx.moveTo(bx - ux * r - pxv * r * 0.8, by - uy * r * 0.94 - pyv * r * 0.8);
+    ctx.lineTo(bx + ux * r, by + uy * r * 0.94);
+    ctx.lineTo(bx - ux * r + pxv * r * 0.8, by - uy * r * 0.94 + pyv * r * 0.8);
+    ctx.stroke();
+  }
+  // Speed streaks inside the band, all streaming along the front's travel.
+  ctx.lineCap = "round";
+  for (let i = 0; i < 34; i++) {
+    const along = (((i * 263.7) % 2) - 1) * halfLen * 0.9;
+    const off = ((((i * 71.3) % 1) - 0.5) * GUST.width * 0.85) * S;
+    const ex = cx + ux * off + pxv * along, ey = cy + uy * off * 0.94 + pyv * along;
+    if (ex < -160 || ex > W + 160 || ey < -40 || ey > H + 40) continue;
+    const len = (70 + (i % 4) * 34) * S;
+    ctx.strokeStyle = i % 3 ? "rgba(205,244,255,0.6)" : "rgba(255,170,215,0.7)";
+    ctx.lineWidth = Math.max(2.4, (i % 3 ? 4.4 : 6) * S);
+    ctx.beginPath(); ctx.moveTo(ex - ux * len / 2, ey - uy * len / 2 * 0.94);
+    ctx.lineTo(ex + ux * len / 2, ey + uy * len / 2 * 0.94); ctx.stroke();
+  }
+  // Scalloped cloud puffs along the leading edge.
+  for (let i = -7; i <= 7; i++) {
+    const along = i * 108 * S + Math.sin(t * 2.4 + i * 1.9) * 14 * S;
+    const ex = cx + ux * halfWid * 0.92 + pxv * along;
+    const ey = cy + uy * halfWid * 0.92 * 0.94 + pyv * along;
+    if (ex < -90 || ex > W + 90 || ey < -90 || ey > H + 90) continue;
+    ctx.fillStyle = "rgba(225,248,255,0.42)";
+    for (const [ox, oy, r] of [[0, 0, 34], [-30, 10, 24], [30, 12, 26]]) {
+      ctx.beginPath(); ctx.ellipse(ex + ox * S, ey + oy * S, r * S, r * 0.62 * S, 0, 0, 6.29); ctx.fill();
+    }
+  }
+  // Petal burst concentrated on the front.
+  for (let i = 0; i < 90; i++) {
+    const along = (((i * 197.3) % 2) - 1) * halfLen * 0.92;
+    const off = ((((i * 89.7) % 1) - 0.5) * GUST.width * 0.92) * S;
+    const ex = cx + ux * off + pxv * along + Math.sin(t * 6 + i) * 8 * S;
+    const ey = cy + uy * off * 0.94 + pyv * along + Math.cos(t * 5 + i * 1.3) * 7 * S;
+    if (ex < -20 || ex > W + 20 || ey < -20 || ey > H + 20) continue;
+    ctx.fillStyle = i % 3 ? "rgba(255,205,230,0.95)" : "rgba(255,240,200,0.95)";
+    ctx.save(); ctx.translate(ex, ey); ctx.rotate(t * 4 + i);
+    ctx.beginPath(); ctx.ellipse(0, 0, 8 * S, 4.2 * S, 0, 0, 6.29); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawTuftsFlowers(ctx, X, Y, S, s, t, inView) {
-  // Grass tufts lean and wave with the wind — direction readable in-world.
-  const lean = Math.cos(s.windAngle) * 12 * S, lift = Math.sin(s.windAngle) * 5 * S;
+  // Grass tufts lean with the LOCAL wind: inside the gust band they flatten
+  // along the front, behind it they lean the flipped way — a wave of phase
+  // sweeping the islands, readable in a still.
   ctx.strokeStyle = "rgba(40,102,58,0.92)"; ctx.lineWidth = Math.max(1.4, 2.8 * S); ctx.lineCap = "round";
   ctx.beginPath();
   for (const g of TUFTS) {
     if (!inView(g.x, g.y, 30)) continue;
-    const px = X(g.x), py = Y(g.y), sway = Math.sin(t * 2.6 + g.p + g.x * 0.012) * 3.4 * S;
+    const w = effectiveWind(s, g.x, g.y);
+    const amp = w.inBand ? 22 : 12;
+    const lean = Math.cos(w.angle) * amp * S, lift = Math.sin(w.angle) * amp * 0.42 * S;
+    const px = X(g.x), py = Y(g.y);
+    const sway = Math.sin(t * (w.inBand ? 7 : 2.6) + g.p + g.x * 0.012 + g.y * 0.009) * (w.inBand ? 6 : 3.4) * S;
     ctx.moveTo(px, py);
     ctx.quadraticCurveTo(px + lean * 0.5, py - 9 * S, px + lean + sway, py - 18 * S + lift);
   }
@@ -405,6 +684,39 @@ function drawLandmark(ctx, px, py, S, l, s, t) {
   if (l.id === "falls") return drawFalls(ctx, px, py, S, t);
 }
 
+// Little recipient waiting at a door, waving — deliveries have a face.
+function drawRecipient(ctx, px, py, S, t, coat, hat) {
+  shadow(ctx, px, py, 17 * S, 6 * S);
+  ctx.fillStyle = coat; // coat
+  ctx.beginPath();
+  ctx.moveTo(px - 13 * S, py); ctx.quadraticCurveTo(px - 15 * S, py - 30 * S, px, py - 34 * S);
+  ctx.quadraticCurveTo(px + 15 * S, py - 30 * S, px + 13 * S, py); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#ffe3c2"; // head
+  ctx.beginPath(); ctx.arc(px, py - 42 * S, 12.5 * S, 0, 6.29); ctx.fill();
+  ctx.fillStyle = hat; // hat
+  ctx.beginPath(); ctx.ellipse(px, py - 50 * S, 15 * S, 6 * S, 0, Math.PI, 0); ctx.fill();
+  ctx.fillRect(px - 16 * S, py - 52 * S, 32 * S, 4.5 * S);
+  ctx.fillStyle = "#40263a"; // eyes + smile
+  ctx.beginPath(); ctx.arc(px - 4.5 * S, py - 42 * S, 1.8 * S, 0, 6.29);
+  ctx.arc(px + 4.5 * S, py - 42 * S, 1.8 * S, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = "#40263a"; ctx.lineWidth = 2 * S;
+  ctx.beginPath(); ctx.arc(px, py - 38 * S, 4.4 * S, 0.3, Math.PI - 0.3); ctx.stroke();
+  ctx.fillStyle = "rgba(255,130,170,0.7)"; // cheeks
+  ctx.beginPath(); ctx.ellipse(px - 8 * S, py - 38 * S, 3.6 * S, 2.4 * S, 0, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(px + 8 * S, py - 38 * S, 3.6 * S, 2.4 * S, 0, 0, 6.29); ctx.fill();
+  // Waving arm, animated.
+  const wav = Math.sin(t * 7) * 0.55;
+  ctx.strokeStyle = coat; ctx.lineWidth = 7 * S; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(px + 11 * S, py - 26 * S);
+  ctx.lineTo(px + (11 + Math.cos(-1.1 + wav) * 20) * S, py + (-26 + Math.sin(-1.1 + wav) * 20) * S); ctx.stroke();
+  ctx.fillStyle = "#ffe3c2";
+  ctx.beginPath(); ctx.arc(px + (11 + Math.cos(-1.1 + wav) * 21) * S,
+    py + (-26 + Math.sin(-1.1 + wav) * 21) * S, 4.4 * S, 0, 6.29); ctx.fill();
+  // Other arm down.
+  ctx.strokeStyle = coat;
+  ctx.beginPath(); ctx.moveTo(px - 11 * S, py - 26 * S); ctx.lineTo(px - 17 * S, py - 8 * S); ctx.stroke();
+}
+
 function drawPost(ctx, px, py, S, t) {
   shadow(ctx, px, py, 62 * S, 20 * S);
   ctx.fillStyle = "#f8e8cc"; ctx.fillRect(px - 52 * S, py - 62 * S, 104 * S, 62 * S);
@@ -427,10 +739,16 @@ function drawPost(ctx, px, py, S, t) {
     ctx.beginPath(); ctx.moveTo(0, -11 * S); ctx.lineTo(0, 11 * S); ctx.moveTo(-13 * S, 0); ctx.lineTo(13 * S, 0); ctx.stroke();
     ctx.restore();
   }
+  drawRecipient(ctx, px + 46 * S, py + 3 * S, S * 1.22, t, "#2e7d8c", "#d95f57");
 }
 
 function drawWindmill(ctx, px, py, S, s, t) {
   shadow(ctx, px, py, 52 * S, 18 * S);
+  // Warm halo + outline so the tower reads even half behind the courier's wing.
+  const halo = ctx.createRadialGradient(px, py - 92 * S, 8, px, py - 92 * S, 128 * S);
+  halo.addColorStop(0, "rgba(255,214,150,0.5)"); halo.addColorStop(1, "rgba(255,214,150,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.ellipse(px, py - 84 * S, 104 * S, 122 * S, 0, 0, 6.29); ctx.fill();
   // Hill.
   ctx.fillStyle = "#6fae56";
   ctx.beginPath(); ctx.ellipse(px, py + 4 * S, 86 * S, 30 * S, 0, 0, 6.29); ctx.fill();
@@ -441,6 +759,9 @@ function drawWindmill(ctx, px, py, S, s, t) {
   ctx.fillStyle = "rgba(160,110,90,0.55)";
   ctx.beginPath(); ctx.moveTo(px + 4 * S, py); ctx.lineTo(px + 6 * S, py - 118 * S);
   ctx.lineTo(px + 17 * S, py - 118 * S); ctx.lineTo(px + 30 * S, py); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(122,74,54,0.9)"; ctx.lineWidth = 3.4 * S; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(px - 30 * S, py); ctx.lineTo(px - 17 * S, py - 118 * S);
+  ctx.lineTo(px + 17 * S, py - 118 * S); ctx.lineTo(px + 30 * S, py); ctx.stroke();
   ctx.fillStyle = "#8c4a5a";
   ctx.beginPath(); ctx.moveTo(px - 24 * S, py - 116 * S); ctx.lineTo(px, py - 148 * S); ctx.lineTo(px + 24 * S, py - 116 * S); ctx.closePath(); ctx.fill();
   ctx.fillStyle = "#ffd98a"; ctx.fillRect(px - 7 * S, py - 92 * S, 13 * S, 16 * S);
@@ -452,6 +773,7 @@ function drawWindmill(ctx, px, py, S, s, t) {
     ctx.save(); ctx.rotate(a0 + (k * Math.PI) / 2);
     ctx.fillStyle = "#fff3dc";
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(74 * S, -13 * S); ctx.lineTo(74 * S, 9 * S); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(122,74,54,0.85)"; ctx.lineWidth = 2.6 * S; ctx.stroke();
     ctx.fillStyle = "rgba(200,120,110,0.5)";
     ctx.beginPath(); ctx.moveTo(38 * S, -8 * S); ctx.lineTo(74 * S, -13 * S); ctx.lineTo(74 * S, 9 * S); ctx.lineTo(38 * S, 4 * S); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = "#6e4630"; ctx.lineWidth = 3.4 * S;
@@ -531,6 +853,7 @@ function drawLighthouse(ctx, px, py, S, s, t) {
     ctx.beginPath(); ctx.arc(lx, ly, 20 * S, 0, 6.29); ctx.fill();
   }
   ctx.fillStyle = "#6e4630"; ctx.fillRect(px - 9 * S, py - 34 * S, 18 * S, 34 * S);
+  drawRecipient(ctx, px + 64 * S, py + 12 * S, S * 1.22, t, "#7a4a8c", "#ffd166");
 }
 
 function drawGate(ctx, px, py, S, s, t) {
@@ -604,7 +927,7 @@ function drawFalls(ctx, px, py, S, t) {
 function drawCourier(ctx, px, py, S, s, t, view) {
   const k = courierScale(S, view); // hero subject, biggest on the cover
   const gliding = s.mode === "glide";
-  const bob = gliding ? Math.sin(t * 2.2) * 5 * k : Math.abs(Math.sin(t * 7)) * (s.mode === "walk" ? 3.4 : 1.6) * k;
+  const bob = courierBob(s, t, k);
   const lift = gliding ? glideLift(S) : 0;
   // Spotlight pool at the fork so the subject pops at thumbnail size.
   if (view && view.shot === 1) {
@@ -648,7 +971,7 @@ function drawCourier(ctx, px, py, S, s, t, view) {
   const cy = py - 34 * k - lift - bob;
   // 3/4 view: body leans and face turns toward the facing/travel direction.
   const fx = clamp(Math.cos(s.facing), -1, 1);
-  const lean = fx * 0.17;
+  const lean = courierLean(s, view);
 
   if (s.mode === "cart") drawCart(ctx, px, py, k, s, t);
   if (gliding) drawWing(ctx, px, cy, k, s, t);
@@ -659,12 +982,12 @@ function drawCourier(ctx, px, py, S, s, t, view) {
   const wa = s.windAngle;
   const wob = Math.sin(t * 6) * 5 * k;
   const ux = Math.cos(wa), uy = Math.sin(wa);
-  for (const [lw, col, off] of [[13, "#2e9db4", 0], [5.5, "#57c4d8", -3.5]]) {
+  for (const [lw, col, off] of [[11, "#2e9db4", 0], [4.6, "#57c4d8", -3.5]]) {
     ctx.strokeStyle = col; ctx.lineWidth = lw * k; ctx.lineCap = "round";
     ctx.beginPath(); ctx.moveTo(-14 * k, (12 + off) * k);
     ctx.quadraticCurveTo(
       -14 * k + ux * 58 * k - uy * 20 * k, (12 + off) * k + uy * 34 * k + ux * 20 * k + wob,
-      -14 * k + ux * 112 * k, (6 + off) * k + uy * 60 * k + wob * 1.7);
+      -14 * k + ux * (view && view.clean ? 58 : 90) * k, (6 + off) * k + uy * (view && view.clean ? 32 : 48) * k + wob * 1.7);
     ctx.stroke();
   }
   // Mochi body: soft pink blob, lit from the west.
@@ -833,19 +1156,47 @@ function drawBeacon(ctx, X, Y, S, s, t) {
 }
 
 function drawWind(ctx, W, H, X, Y, S, s, t, view) {
-  const wa = s.windAngle, ux = Math.cos(wa), uy = Math.sin(wa) * 0.94;
+  if (view && view.clean) { // three elegant streaks only — wind as accent, not spaghetti
+    const wa = s.windAngle, ux = Math.cos(wa), uy = Math.sin(wa) * 0.94;
+    ctx.lineCap = "round";
+    for (const [cxp, cyp, len, col, lw] of [[520, 118, 260, "rgba(255,244,220,0.8)", 4.6], [830, 92, 210, "rgba(255,170,205,0.75)", 4]]) {
+      ctx.strokeStyle = "rgba(58,32,84,0.30)"; ctx.lineWidth = lw + 3.4;
+      for (const pass of [0, 1]) {
+        if (pass) { ctx.strokeStyle = col; ctx.lineWidth = lw; }
+        ctx.beginPath();
+        for (let u = 0; u <= 1.001; u += 0.08) {
+          const along = (u - 0.5) * len, wob = Math.sin(u * 5.2 + cxp) * 13 * Math.sin(u * Math.PI);
+          const px = cxp + ux * along - uy * wob, py = cyp + uy * along + ux * wob;
+          u === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      const tipx = cxp + ux * (len / 2 + 16), tipy = cyp + uy * (len / 2 + 16);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(tipx + ux * 17, tipy + uy * 17);
+      ctx.lineTo(tipx - uy * 9, tipy + ux * 9);
+      ctx.lineTo(tipx + uy * 9, tipy - ux * 9);
+      ctx.closePath(); ctx.fill();
+    }
+    return;
+  }
+  // During a gust the ribbons follow the front's travel and surge faster.
+  const gusting = s.gust.phase === "sweep";
+  const wa = gusting ? s.gust.dir : s.windAngle, ux = Math.cos(wa), uy = Math.sin(wa) * 0.94;
+  const surge = gusting ? 1.9 : 1;
   // Long wind ribbons streaming across the world.
   ctx.lineCap = "round";
   for (let i = 0; i < 11; i++) {
     const seed = i * 173.3;
-    const bx = ((seed + t * 130 * (0.7 + s.windStrength * 0.5)) % (W + 520)) - 260;
+    const bx = ((seed + t * 130 * surge * (0.7 + s.windStrength * 0.5)) % (W + 520)) - 260;
     const by = ((i * 137.7 + Math.sin(seed) * 60) % (H + 160)) - 80;
     // Ribbons drift along the wind vector, not just screen-x.
     const cxp = bx + ux * ((t * 60 + seed) % 90), cyp = by + uy * ((t * 60 + seed) % 90);
     const ribbon = () => {
       ctx.beginPath();
       for (let u = 0; u <= 1.001; u += 0.06) {
-        const along = (u - 0.5) * 400 * S;
+        const along = (u - 0.5) * 400 * S * (gusting ? 1.35 : 1);
         const wob = Math.sin(u * 9 - t * 5 + seed) * 18 * S * Math.sin(u * Math.PI);
         const px = cxp + ux * along - uy * wob, py = cyp + uy * along + ux * wob;
         u === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
@@ -883,12 +1234,13 @@ function drawWind(ctx, W, H, X, Y, S, s, t, view) {
     if (px < -60 || px > W + 60 || py < -80 || py > H + 60) continue;
     ctx.strokeStyle = "#5a4030"; ctx.lineWidth = 4.2 * S;
     ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 76 * S); ctx.stroke();
-    const wav = Math.sin(t * 6 + fx) * 4 * S;
-    ctx.fillStyle = "#ff8fab";
+    const snap = inGustBand(s, fx, fy) ? 1.45 : 1;
+    const wav = Math.sin(t * (snap > 1 ? 13 : 6) + fx) * 4 * S * snap;
+    ctx.fillStyle = snap > 1 ? "#ff5f96" : "#ff8fab";
     ctx.beginPath();
     ctx.moveTo(px, py - 76 * S);
-    ctx.quadraticCurveTo(px + ux * 30 * S, py - 71 * S + uy * 17 * S + wav, px + ux * 60 * S, py - 63 * S + uy * 33 * S + wav);
-    ctx.quadraticCurveTo(px + ux * 30 * S, py - 55 * S + uy * 17 * S, px, py - 50 * S);
+    ctx.quadraticCurveTo(px + ux * 30 * S * snap, py - 71 * S + uy * 17 * S * snap + wav, px + ux * 60 * S * snap, py - 63 * S + uy * 33 * S * snap + wav);
+    ctx.quadraticCurveTo(px + ux * 30 * S * snap, py - 55 * S + uy * 17 * S * snap, px, py - 50 * S);
     ctx.closePath(); ctx.fill();
   }
 }
@@ -898,6 +1250,7 @@ function drawLabels(ctx, X, Y, S, inView, view) {
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   for (const l of LANDMARKS) {
     if (!inView(l.x, l.y, 200)) continue;
+    if (view && view.clean && l.id !== "lighthouse" && l.id !== "bell") continue;
     const px = X(l.x), py = Y(l.y) + (view && view.shot === 1 && l.id === "falls" ? -168 * S : 26 * S);
     const w = ctx.measureText(l.name).width + 18;
     ctx.fillStyle = "rgba(38,24,64,0.72)";
@@ -928,6 +1281,7 @@ function pill(ctx, x, y, w, h, fill) {
 }
 
 function drawHUD(ctx, W, H, s, t, view) {
+  if (view.clean) return drawCleanHUD(ctx, W, H, s, t, view);
   const q = currentQuest(s), d = destination(s);
   // Title block (big on the cover, compact in play).
   const big = view.shot === 1;
@@ -940,6 +1294,10 @@ function drawHUD(ctx, W, H, s, t, view) {
   ctx.fillStyle = "#ffd9a8";
   ctx.font = `800 ${big ? 25 : 16}px system-ui, sans-serif`;
   ctx.fillText("The Wind Picks Your Route", 28, big ? 94 : 64);
+  if (big) { // the world's true size, in the cover's first glance
+    ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16.5px system-ui, sans-serif";
+    ctx.fillText("54s gusts flip the route · 2 regions · 6 landmarks · 12 quests · 18 gathers", 28, 120);
+  }
   ctx.restore();
 
   // Quest banner, top centre.
@@ -956,10 +1314,25 @@ function drawHUD(ctx, W, H, s, t, view) {
 
   // Clock + stamps, under the minimap.
   ctx.textAlign = "left";
-  const clockY = big ? 108 : 74;
+  const clockY = big ? 132 : 74;
   pill(ctx, 24, clockY, 224, 38, "rgba(38,24,64,0.82)");
   ctx.fillStyle = "#ffe9d6"; ctx.font = "800 18px system-ui, sans-serif";
   ctx.fillText(`${clockText(s)}    ★ ${s.stamps} stamps`, 42, clockY + 25);
+
+  // Gust chip under the clock: warning countdown, or front passing now.
+  if (s.gust.phase !== "calm") {
+    const gustTxt = s.gust.phase === "warning"
+      ? `≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s — ride or gather?`
+      : "≋ GUST FRONT — wind flipping!";
+    ctx.font = "900 16px system-ui, sans-serif";
+    const gw = ctx.measureText(gustTxt).width + 36;
+    const gx = big ? W / 2 - gw / 2 : 24, gy = big ? 64 : clockY + 46;
+    pill(ctx, gx, gy, gw, 34, s.gust.phase === "sweep" ? "#d95f57" : "rgba(38,24,64,0.88)");
+    ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2;
+    roundRect(ctx, gx, gy, gw, 34, 17); ctx.stroke();
+    ctx.fillStyle = "#fff3dc"; ctx.textAlign = "left";
+    ctx.fillText(gustTxt, gx + 18, gy + 23);
+  }
 
   if (view.settlement) drawSettlement(ctx, W, H, s, view);
   if (view.showCards) drawRouteCards(ctx, W, H, s);
@@ -971,7 +1344,7 @@ function drawHUD(ctx, W, H, s, t, view) {
   ctx.beginPath(); ctx.arc(cx, cy, 52, 0, 6.29); ctx.fill();
   ctx.strokeStyle = "rgba(255,209,102,0.85)"; ctx.lineWidth = 2.4;
   ctx.beginPath(); ctx.arc(cx, cy, 52, 0, 6.29); ctx.stroke();
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(s.windAngle);
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(effectiveWind(s).angle);
   ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 6; ctx.lineCap = "round";
   ctx.beginPath(); ctx.moveTo(-30, 0); ctx.lineTo(26, 0); ctx.stroke();
   ctx.fillStyle = "#ffd166";
@@ -1071,7 +1444,7 @@ function drawModeChips(ctx, W, H, s) {
 }
 
 function drawMinimap(ctx, W, s, t, view) {
-  const mw = 220, mh = 142, mx = W - mw - 18, my = 16;
+  const mw = view.clean ? 156 : 220, mh = view.clean ? 102 : 142, mx = W - mw - 18, my = 16;
   ctx.save();
   ctx.shadowColor = "rgba(16,6,36,0.55)"; ctx.shadowBlur = 16;
   ctx.fillStyle = "rgba(24,32,74,0.92)"; roundRect(ctx, mx, my, mw, mh, 14); ctx.fill();
@@ -1094,6 +1467,22 @@ function drawMinimap(ctx, W, s, t, view) {
     ctx.stroke();
   }
   const d = destination(s);
+  // Gust front on the map: a white band sweeping across, same geometry.
+  if (s.gust.phase === "sweep") {
+    const ux = Math.cos(s.gust.dir), uy = Math.sin(s.gust.dir);
+    const cxw = WORLD.w / 2 + ux * s.gust.frontPos, cyw = WORLD.h / 2 + uy * s.gust.frontPos;
+    ctx.save();
+    ctx.beginPath(); roundRect(ctx, mx, my, mw, mh, 14); ctx.clip();
+    ctx.strokeStyle = "rgba(170,225,245,0.5)"; ctx.lineWidth = 13;
+    ctx.beginPath();
+    ctx.moveTo(px(cxw) + uy * 90, py(cyw) - ux * 90);
+    ctx.lineTo(px(cxw) - uy * 90, py(cyw) + ux * 90); ctx.stroke();
+    ctx.strokeStyle = "#cdeffb"; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(px(cxw) + uy * 90, py(cyw) - ux * 90);
+    ctx.lineTo(px(cxw) - uy * 90, py(cyw) + ux * 90); ctx.stroke();
+    ctx.restore();
+  }
   // Both candidate routes, dashed, anchored to real coords.
   ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.2; ctx.setLineDash([5, 4]);
   ctx.beginPath();
@@ -1130,7 +1519,84 @@ function drawMinimap(ctx, W, s, t, view) {
   ctx.beginPath(); ctx.moveTo(19, 0); ctx.lineTo(8, -6); ctx.lineTo(8, 6); ctx.closePath(); ctx.fill();
   ctx.restore();
   ctx.fillStyle = "rgba(255,233,214,0.9)"; ctx.font = "800 11px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(s.shortcutOpen ? "MAP · shortcut open" : "MAP", mx + 10, my + 18);
+  ctx.fillText(s.gust.phase === "sweep" ? "MAP · gust front" : s.shortcutOpen ? "MAP · shortcut open" : "MAP", mx + 10, my + 18);
+}
+
+
+// Variant B HUD: one quest+gust chip, small title, compact cards, small compass.
+function drawCleanHUD(ctx, W, H, s, t, view) {
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  ctx.save();
+  ctx.shadowColor = "rgba(20,8,40,0.65)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "#fff7e6"; ctx.font = "900 40px system-ui, sans-serif";
+  ctx.fillText("MOCHI POST", 28, 52);
+  ctx.fillStyle = "#ffd9a8"; ctx.font = "800 19px system-ui, sans-serif";
+  ctx.fillText("The Wind Picks Your Route", 30, 79);
+  // Hybrid cover C: one small dark-gold volume line under the subtitle —
+  // witness for the off-frame world, kept low-contrast so it never
+  // competes with the hero -> arc -> lighthouse focal line.
+  ctx.fillStyle = "rgba(232,180,90,0.92)"; ctx.font = "800 15.5px system-ui, sans-serif";
+  ctx.fillText("54s gusts flip the route · 2 regions · 6 landmarks · 12 quests · 18 gathers", 30, 101);
+  ctx.restore();
+  pill(ctx, 28, 112, 172, 32, "rgba(38,24,64,0.78)");
+  ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16px system-ui, sans-serif";
+  ctx.fillText(`${clockText(s)}   ★ ${s.stamps} stamps`, 44, 134);
+  const chip = `✉ Parcel → Lighthouse   ·   ≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s`;
+  ctx.font = "900 19px system-ui, sans-serif";
+  const cw2 = ctx.measureText(chip).width + 46;
+  pill(ctx, W / 2 - cw2 / 2, 18, cw2, 42, "rgba(38,24,64,0.86)");
+  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2;
+  roundRect(ctx, W / 2 - cw2 / 2, 18, cw2, 42, 21); ctx.stroke();
+  ctx.fillStyle = "#fff3dc"; ctx.textAlign = "center";
+  ctx.fillText(chip, W / 2, 46);
+  drawMinimap(ctx, W, s, t, view);
+  // Compact route cards: number + mode + seconds + one cost phrase.
+  const costs = { glide: "skips gathers", cart: "flat road", walk: "gather +4" };
+  const opts = routeOptions(s), cardW = 252, gap = 16, total = cardW * 3 + gap * 2;
+  let x = W / 2 - total / 2 - 30;
+  const baseY = H - 112;
+  for (const o of opts) {
+    const h = o.active ? 92 : 80, y = baseY + (92 - h);
+    ctx.save();
+    ctx.shadowColor = "rgba(16,6,36,0.55)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+    ctx.fillStyle = o.active ? "#fff3dc" : "rgba(52,36,84,0.96)";
+    roundRect(ctx, x, y, cardW, h, 16); ctx.fill();
+    ctx.restore();
+    if (o.active) { ctx.strokeStyle = "#ff8fab"; ctx.lineWidth = 4.5; roundRect(ctx, x, y, cardW, h, 16); ctx.stroke(); }
+    ctx.fillStyle = o.active ? "#ff8fab" : "rgba(255,209,102,0.9)";
+    ctx.beginPath(); ctx.arc(x + 32, y + 32, 20, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = "900 25px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(String(o.n), x + 32, y + 41);
+    ctx.textAlign = "left";
+    ctx.fillStyle = o.active ? "#40263a" : "#e8dcff"; ctx.font = "900 27px system-ui, sans-serif";
+    ctx.fillText(o.label, x + 60, y + 42);
+    ctx.textAlign = "right";
+    ctx.fillStyle = o.active ? "#d95f57" : "#ffd166"; ctx.font = "900 32px system-ui, sans-serif";
+    ctx.fillText(`${o.seconds}s`, x + cardW - 16, y + 42);
+    ctx.textAlign = "left"; ctx.font = "800 16px system-ui, sans-serif";
+    ctx.fillStyle = o.active ? "#c2436e" : "#b9a8dd";
+    ctx.fillText(o.id === "glide" ? "TAILWIND · skips gathers" : costs[o.id], x + 20, y + h - 15);
+    if (o.active) {
+      ctx.fillStyle = "#d95f57"; roundRect(ctx, x + cardW - 104, y - 13, 88, 25, 12); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "900 14px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("ACTIVE", x + cardW - 60, y + 4);
+    }
+    x += cardW + gap;
+  }
+  // Small wind compass, bottom right.
+  const cx = W - 58, cy = H - 58;
+  ctx.fillStyle = "rgba(38,24,64,0.85)";
+  ctx.beginPath(); ctx.arc(cx, cy, 40, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = "rgba(255,209,102,0.85)"; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(cx, cy, 40, 0, 6.29); ctx.stroke();
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(effectiveWind(s).angle);
+  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 5; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-22, 0); ctx.lineTo(19, 0); ctx.stroke();
+  ctx.fillStyle = "#ffd166";
+  ctx.beginPath(); ctx.moveTo(32, 0); ctx.lineTo(16, -9); ctx.lineTo(16, 9); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = "#ffe9d6"; ctx.font = "900 12px system-ui, sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("WIND", cx, cy + 32);
 }
 
 function drawSettlement(ctx, W, H, s, view) {
