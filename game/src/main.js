@@ -21,7 +21,7 @@ resize();
 const params = new URLSearchParams(location.search);
 const shot = Number(params.get("shot") || 0);
 const s = createGame();
-const view = { camX: s.x, camY: s.y, zoom: 1.0, shot, showCards: false, help: !shot, clean: params.get("clean") === "1" };
+const view = { camX: s.x, camY: s.y, zoom: 1.0, shot, showCards: false, help: !shot, clean: params.get("clean") === "1", dusk: params.get("dusk") === "1" };
 
 const GROUND_TO_LIGHT = [[700, 640], [860, 625], [1045, 600], [1250, 540], [1450, 475], [1685, 425]];
 
@@ -51,18 +51,26 @@ function stageShot(n) {
       view.camX = 1124; view.camY = 575; view.zoom = 0.66; s.message = "";
     }
   } else if (n === 2) {
-    // Cart leg through the new Sunfall Reach: stayed low instead of riding
-    // the gust, gathered a third stamp, Sun Gate opened in the tailwind.
+    // Kite launch in Sunfall Reach: carted through the open Sun Gate,
+    // barged from Coral Harbor, now Ash launches her off Kite Roost —
+    // the new region's new verb, cart parked below the tower.
     s.x = 640; s.y = 350; s.mode = "walk"; interact(s); // gather (+1 stamp)
-    s.x = 955; s.y = 965; s.facing = 1.25;
-    setMode(s, "cart");
+    s.x = 955; s.y = 965; setMode(s, "cart");
     s.sunGateOpen = true; // opened by this leg's east tailwind (engine rule)
+    const harbor = landmark("harbor");
+    s.x = harbor.x; s.y = harbor.y; interact(s); // barge: you + cart to Kite Roost
+    const roost = landmark("roost");
+    s.x = roost.x; s.y = roost.y; s.mode = "walk"; interact(s); // kite launch
+    s.x = 1585; s.y = 1365; s.facing = -0.85; // airborne, climbing north-east
     s.playSec = 26; // keeper hint: gust in 18s, matching the 17:58 front
     s.clockMin = 17 * 60 + 51;
-    view.camX = 1150; view.camY = 1180; view.zoom = 0.72;
-    view.groundRoute = [[955, 965], [985, 1085], [1250, 1060], [1470, 1035],
-      [1620, 1015], [1660, 720], [1685, 480]];
-    s.message = "Sun Gate open — Sunfall shortcut";
+    view.camX = 1310; view.camY = 1275; view.zoom = 0.72;
+    view.groundRoute = [[985, 1085], [820, 1300], [620, 1460], [1050, 1500],
+      [1480, 1460], [1620, 1015], [1660, 720], [1685, 480]];
+    view.bubbles = [
+      { id: "gate", dx: 30, dy: -78 },
+      { id: "roost", dx: -170, dy: -110 },
+    ];
   } else if (n === 3) {
     // Gust front sweeping through: courier riding the surge band toward the
     // lighthouse, front diagonal across the frame, wind flipping behind her.
@@ -84,6 +92,7 @@ function stageShot(n) {
     s.clockMin = 18 * 60 + 4;
     view.camX = 1560; view.camY = 520; view.zoom = 0.92;
     view.celebrate = true;
+    view.bubbles = [{ id: "lighthouse", dx: -150, dy: -110 }];
     view.settlement = {
       line: "Lighthouse lit — routes revealed",
       route: "CART → GLIDE · gust leg",

@@ -22,6 +22,15 @@ export const LANDMARKS = [
   { id: "roost", name: "Kite Roost", x: 1480, y: 1460, zone: "sunfall", fn: "kite launch into a glide", npc: { name: "Kite-maker Ash", coat: "#3a6ea8", hat: "#ff8fab" } },
 ];
 export const NPCS = LANDMARKS.map((l) => ({ landmark: l.id, ...l.npc }));
+// One-line keeper dialogue, shown as speech bubbles near each keeper.
+export const KEEPER_LINES = {
+  windmill: "Gust coming — mind the flip!",
+  lighthouse: "You rode the gust in!",
+  gate: "East wind? Gate's open!",
+  falls: "Mist melons: double stamps!",
+  harbor: "Barge takes you + cart east!",
+  roost: "Wind's up — launching you!",
+};
 
 // Islands are ellipses; land test is analytic so tests and renderer agree.
 export const ISLANDS = [
@@ -143,6 +152,7 @@ export function createGame() {
     delivered: 0, questsDone: 0, clockMin: 17 * 60 + 24,
     shortcutOpen: false, lighthouseLit: false, bellRung: false,
     sunGateOpen: false, fallsBonusTaken: false, harborLit: false, roostLit: false,
+    kiteLaunch: null, parkedCart: null,
     takenNodes: new Set(), routeTaken: [], legStartMin: null,
     message: "Pick up the parcel at the Post Office (E)",
     finished: false,
@@ -320,6 +330,7 @@ export function setMode(s, modeId) {
   if (modeId !== s.mode) s.routeTaken.push(modeId);
   s.mode = modeId;
   s.altitude = modeId === "glide" ? 1 : 0;
+  if (modeId !== "glide") s.kiteLaunch = null; // landing ends the launch
   return true;
 }
 
@@ -426,7 +437,7 @@ export function interact(s) {
   if (here.id === "windmill") {
     const hint = windHint(s);
     s.windAngle += Math.PI / 2;
-    s.message = `Keeper Bram: gust in ${hint.secondsToGust}s, wind to the ${hint.direction}. Sails turn it a quarter round`;
+    s.message = `Keeper Bram: gust in ${hint.secondsToGust}s / 54s cycle, wind to the ${hint.direction}. Sails turn it a quarter round`;
     return "wind";
   }
   if (here.id === "gate") {
@@ -453,8 +464,11 @@ export function interact(s) {
   }
   if (here.id === "roost") {
     s.roostLit = true;
+    // The cart stays parked below the tower while the kite carries you off.
+    s.parkedCart = { x: here.x - 262, y: here.y + 19 }; // on the dashed causeway road below/west of tower, wheels on the road
     setMode(s, "glide");
-    s.message = "Ash launches your kite — gliding from Kite Roost!";
+    s.kiteLaunch = { from: "roost", anchorX: here.x + 66, anchorY: here.y - 40, altitude: 1 };
+    s.message = "Gust leg next — glide while the wind holds, cart when it flips";
     return "kite";
   }
   if (here.id === "bell" && !s.shortcutOpen) {

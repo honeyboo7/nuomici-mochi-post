@@ -2,7 +2,7 @@
 import {
   WORLD, ISLANDS, ROADS, SHORTCUT_ROAD, LANDMARKS, GATHER_NODES, GUST,
   currentQuest, destination, routeOptions, clockText, onLand, roadDistance, landmark,
-  effectiveWind, inGustBand, windHint,
+  effectiveWind, inGustBand, windHint, KEEPER_LINES,
 } from "./engine.js";
 
 // Deterministic PRNG so decor is identical every load / screenshot.
@@ -71,6 +71,9 @@ const DOCKS = [[1615, 655, -0.5], [1195, 815, 0.35]];
 const REEDS = [[1240, 955], [1435, 915], [1485, 795], [1330, 790], [1720, 810], [980, 960]];
 const FENCES = [[[560, 668], [700, 650]], [[880, 640], [1010, 622]], [[1120, 585], [1240, 548]], [[400, 585], [455, 500]]];
 
+// Southern flower/grass patches filling bare Sunfall lawns (final polish).
+const SOUTH_PATCHES = [[900,1180],[1120,1240],[1320,1180],[1560,1240],[700,1380],[900,1520],
+  [1180,1420],[1360,1560],[1620,1540],[1760,1380],[1050,1120],[1500,1120],[620,1280],[1700,1180]];
 let grain = null;
 function makeGrain() {
   grain = document.createElement("canvas"); grain.width = grain.height = 220;
@@ -93,6 +96,7 @@ export function draw(ctx, W, H, s, t, view) {
   drawWater(ctx, W, H, X, Y, S, t, view);
   drawIslands(ctx, X, Y, S, view);
   if (view.clean) drawHybridGrass(ctx, X, Y, S, t);
+  else drawSouthPatches(ctx, X, Y, S, t);
   drawRoads(ctx, X, Y, S, s, view);
   if (!view.clean) { drawGatherNodes(ctx, X, Y, S, s, t); drawRoadside(ctx, X, Y, S, t); }
   if (!view.settlement) drawRoutes(ctx, X, Y, S, s, t, view);
@@ -104,6 +108,9 @@ export function draw(ctx, W, H, s, t, view) {
   TREES.forEach((tr, i) => { if (inView(tr.x, tr.y) && (!view.clean || i % 2 === 0)) actors.push({ y: tr.y, f: () => drawTree(ctx, X(tr.x), Y(tr.y), S * tr.s, tr) }); });
   HOUSES.forEach((h, i) => { if (inView(h.x, h.y) && (!view.clean || i % 3 === 1)) actors.push({ y: h.y, f: () => drawHouse(ctx, X(h.x), Y(h.y), S * h.s, h) }); });
   for (const l of LANDMARKS) if (inView(l.x, l.y, 320) && (!view.clean || l.id === "bell" || l.id === "lighthouse")) actors.push({ y: l.y + 6, f: () => drawLandmark(ctx, X(l.x), Y(l.y), S * (view.shot === 1 && !view.clean && l.id === "windmill" ? 1.38 : 1), l, s, t, view) });
+  if (s.parkedCart) actors.push({ y: s.parkedCart.y, f: () =>
+    drawCart(ctx, X(s.parkedCart.x), Y(s.parkedCart.y), courierScale(S, view) * 0.42,
+      { carrying: false, facing: 0.15, windAngle: s.windAngle }, t, true) });
   actors.push({ y: s.y + 8, f: () => drawCourier(ctx, X(s.x), Y(s.y), S, s, t, view) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.f());
 
@@ -111,6 +118,8 @@ export function draw(ctx, W, H, s, t, view) {
   drawDepthFog(ctx, W, H);
   drawWind(ctx, W, H, X, Y, S, s, t, view);
   drawLabels(ctx, X, Y, S, inView, view);
+  if (s.kiteLaunch) drawKiteLaunch(ctx, X, Y, S, s, t, view);
+  drawBubbles(ctx, X, Y, S, view);
   if (view.celebrate) drawPetals(ctx, W, H, t);
 
   // Warm grade + vignette + grain.
@@ -121,7 +130,105 @@ export function draw(ctx, W, H, s, t, view) {
   ctx.save(); ctx.globalAlpha = 0.045; ctx.globalCompositeOperation = "overlay";
   ctx.fillStyle = ctx.createPattern(grain, "repeat"); ctx.fillRect(0, 0, W, H); ctx.restore();
 
+  if (view.dusk) drawDusk(ctx, W, H, X, Y, S, t);
   drawHUD(ctx, W, H, s, t, view);
+}
+
+// Twilight grade for the delivery shot (alternate): deep blue wash, stars,
+// and a warm lighthouse beam that stays bright against it.
+function drawDusk(ctx, W, H, X, Y, S, t) {
+  ctx.fillStyle = "rgba(16,22,74,0.36)"; ctx.fillRect(0, 0, W, H);
+  const top = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+  top.addColorStop(0, "rgba(10,14,58,0.42)"); top.addColorStop(1, "rgba(10,14,58,0)");
+  ctx.fillStyle = top; ctx.fillRect(0, 0, W, H * 0.55);
+  ctx.fillStyle = "rgba(255,246,220,0.9)";
+  for (let i = 0; i < 90; i++) {
+    const px = (i * 149.3) % W, py = (i * 71.7) % (H * 0.42);
+    ctx.globalAlpha = 0.35 + 0.6 * Math.abs(Math.sin(t * 1.6 + i));
+    ctx.beginPath(); ctx.arc(px, py, i % 7 === 0 ? 2.1 : 1.2, 0, 6.29); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const l = landmark("lighthouse"), lx = X(l.x), ly = Y(l.y) - 150 * S;
+  const beam = ctx.createLinearGradient(lx, ly, lx + 560, ly - 130);
+  beam.addColorStop(0, "rgba(255,224,150,0.75)"); beam.addColorStop(1, "rgba(255,224,150,0)");
+  ctx.fillStyle = beam;
+  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 560, ly - 190); ctx.lineTo(lx + 560, ly - 40);
+  ctx.closePath(); ctx.fill();
+  const glow = ctx.createRadialGradient(lx, ly, 2, lx, ly, 120 * S);
+  glow.addColorStop(0, "rgba(255,233,168,0.95)"); glow.addColorStop(1, "rgba(255,233,168,0)");
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(lx, ly, 120 * S, 0, 6.29); ctx.fill();
+}
+
+function drawSouthPatches(ctx, X, Y, S, t) {
+  for (const [x, y] of SOUTH_PATCHES) {
+    const px = X(x), py = Y(y);
+    ctx.fillStyle = "rgba(46,125,92,0.35)";
+    ctx.beginPath(); ctx.ellipse(px, py, 74 * S, 26 * S, 0.2, 0, 6.29); ctx.fill();
+    ctx.fillStyle = "rgba(140,220,160,0.30)";
+    ctx.beginPath(); ctx.ellipse(px - 18 * S, py - 6 * S, 46 * S, 17 * S, -0.15, 0, 6.29); ctx.fill();
+    for (let i = 0; i < 9; i++) {
+      const fx = px + Math.sin(i * 2.4 + x) * 52 * S, fy = py + Math.cos(i * 1.9 + y) * 15 * S;
+      ctx.fillStyle = ["#ffd166", "#ff8fab", "#fff3e0"][i % 3];
+      ctx.beginPath(); ctx.arc(fx, fy, 3.4 * S, 0, 6.29); ctx.fill();
+    }
+  }
+}
+
+// The launch moment: a big diamond kite above the courier, strings running
+// to her harness and down to Ash on the tower — new region, new verb.
+function drawKiteLaunch(ctx, X, Y, S, s, t, view) {
+  const k = courierScale(S, view);
+  const hx = X(s.x), hy = Y(s.y) - 34 * k - glideLift(S) - 26 * S; // kite climb: extra altitude
+  const kx = hx - 118 * k, ky = hy - 110 * k + Math.sin(t * 2) * 6 * k; // lowered ~22px so top corner clears the top bar
+  const ax = X(s.kiteLaunch.anchorX), ay = Y(s.kiteLaunch.anchorY);
+  ctx.strokeStyle = "rgba(255,247,230,0.92)"; ctx.lineWidth = Math.max(1.8, 2.6 * k);
+  ctx.beginPath(); ctx.moveTo(kx, ky); ctx.quadraticCurveTo((kx + hx) / 2, (ky + hy) / 2 + 26 * k, hx, hy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(kx, ky + 30 * k);
+  ctx.quadraticCurveTo((kx + ax) / 2 - 30 * k, (ky + ay) / 2 + 40 * k, ax, ay); ctx.stroke();
+  // Kite tail with bows.
+  ctx.strokeStyle = "#ff8fab"; ctx.lineWidth = 3.4 * k; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(kx, ky + 62 * k);
+  ctx.quadraticCurveTo(kx - 34 * k, ky + 110 * k, kx - 12 * k + Math.sin(t * 3) * 8 * k, ky + 158 * k); ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    const bx = kx - (10 + i * 6) * k, by = ky + (84 + i * 24) * k;
+    ctx.fillStyle = i % 2 ? "#ffd166" : "#57c4d8";
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - 13 * k, by - 7 * k); ctx.lineTo(bx - 13 * k, by + 7 * k);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 13 * k, by - 7 * k); ctx.lineTo(bx + 13 * k, by + 7 * k);
+    ctx.closePath(); ctx.fill();
+  }
+  // Diamond kite, pink/gold, sunlit.
+  ctx.save(); ctx.translate(kx, ky); ctx.rotate(-0.32 + Math.sin(t * 1.8) * 0.05);
+  const g = ctx.createLinearGradient(0, -72 * k, 0, 72 * k);
+  g.addColorStop(0, "#ff8fab"); g.addColorStop(0.55, "#ff5f96"); g.addColorStop(1, "#ffd166");
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(0, -74 * k); ctx.lineTo(52 * k, 0); ctx.lineTo(0, 74 * k); ctx.lineTo(-52 * k, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  ctx.beginPath(); ctx.moveTo(0, -74 * k); ctx.lineTo(52 * k, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(122,52,92,0.8)"; ctx.lineWidth = 3 * k;
+  ctx.beginPath(); ctx.moveTo(0, -74 * k); ctx.lineTo(0, 74 * k); ctx.moveTo(-52 * k, 0); ctx.lineTo(52 * k, 0); ctx.stroke();
+  ctx.restore();
+}
+
+// Keeper speech bubbles: white, one line, tail to the keeper at the door.
+function drawBubbles(ctx, X, Y, S, view) {
+  if (!view.bubbles) return;
+  ctx.font = "800 15px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const b of view.bubbles) {
+    const l = landmark(b.id); if (!l) continue;
+    const text = KEEPER_LINES[b.id]; if (!text) continue;
+    const nx = X(l.x) + (NPC_OFFSET[l.id] || 56) * S, ny = Y(l.y) - 46 * S;
+    const w = ctx.measureText(text).width + 30, h = 34;
+    const bx = nx + (b.dx || 0), by = ny + (b.dy || -64);
+    ctx.fillStyle = "rgba(255,250,240,0.96)";
+    ctx.strokeStyle = "rgba(90,52,24,0.55)"; ctx.lineWidth = 2;
+    roundRect(ctx, bx - w / 2, by - h / 2, w, h, 16); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); // tail
+    ctx.moveTo(bx - 8, by + h / 2 - 2); ctx.lineTo(nx, ny); ctx.lineTo(bx + 12, by + h / 2 - 2);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#40263a"; ctx.fillText(text, bx, by + 1);
+  }
 }
 
 // Pseudo-depth: distant (top) world hazes toward the sunset sky, foreground
@@ -1049,7 +1156,7 @@ function drawCourier(ctx, px, py, S, s, t, view) {
   const k = courierScale(S, view); // hero subject, biggest on the cover
   const gliding = s.mode === "glide";
   const bob = courierBob(s, t, k);
-  const lift = gliding ? glideLift(S) : 0;
+  const lift = gliding ? glideLift(S) + (s.kiteLaunch ? 26 * S : 0) : 0;
   // Spotlight pool at the fork so the subject pops at thumbnail size.
   if (view && view.shot === 1) {
     const spot = ctx.createRadialGradient(px, py, 6, px, py, 118 * k);
@@ -1063,9 +1170,13 @@ function drawCourier(ctx, px, py, S, s, t, view) {
     const shx = px + 62 * k, shy = py + 22 * k;
     ctx.save();
     ctx.shadowColor = "rgba(24,16,58,0.55)"; ctx.shadowBlur = 18;
-    ctx.fillStyle = "rgba(24,16,58,0.42)";
+    ctx.fillStyle = s.kiteLaunch ? "rgba(16,10,44,0.62)" : "rgba(24,16,58,0.42)";
     ctx.beginPath(); ctx.ellipse(shx, shy, 66 * k, 17 * k, -0.08, 0, 6.29); ctx.fill();
     ctx.restore();
+    if (s.kiteLaunch) { // pale ripple ring so the shadow reads on dark water
+      ctx.strokeStyle = "rgba(255,244,220,0.55)"; ctx.lineWidth = Math.max(1.6, 2.4 * k);
+      ctx.beginPath(); ctx.ellipse(shx, shy, 72 * k, 20 * k, -0.08, 0, 6.29); ctx.stroke();
+    }
     ctx.strokeStyle = "rgba(255,244,220,0.65)"; ctx.lineWidth = Math.max(1.6, 2.6 * k);
     ctx.setLineDash([5 * k, 7 * k]);
     for (const ox of [-58, 0, 58]) {
@@ -1173,18 +1284,18 @@ function drawCourier(ctx, px, py, S, s, t, view) {
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-function drawCart(ctx, px, py, k, s, t) {
+function drawCart(ctx, px, py, k, s, t, parked = false) {
   ctx.save(); ctx.translate(px, py);
   // Dust puffs + speed lines trailing behind the cart (opposite travel).
   const back = -clamp(Math.cos(s.facing), -1, 1) || -1;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < (parked ? 0 : 6); i++) {
     const u = ((t * 1.4 + i / 6) % 1);
     const dx = back * (58 + u * 72) * k, dy = (4 - u * 14) * k;
     ctx.fillStyle = `rgba(245,225,195,${0.68 * (1 - u)})`;
     ctx.beginPath(); ctx.ellipse(dx, dy, (10 + u * 17) * k, (6 + u * 9) * k, 0, 0, 6.29); ctx.fill();
   }
   ctx.strokeStyle = "rgba(255,244,220,0.75)"; ctx.lineWidth = 4 * k; ctx.lineCap = "round";
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < (parked ? 0 : 3); i++) {
     const yy = (-30 + i * 17) * k, len = (44 - i * 9) * k;
     ctx.beginPath(); ctx.moveTo(back * 66 * k, yy); ctx.lineTo(back * (66 * k + len), yy); ctx.stroke();
   }
@@ -1413,12 +1524,16 @@ function drawHUD(ctx, W, H, s, t, view) {
   ctx.fillStyle = "#fff7e6";
   ctx.font = `900 ${big ? 54 : 30}px system-ui, sans-serif`;
   ctx.fillText("MOCHI POST", 26, big ? 62 : 42);
-  ctx.fillStyle = "#ffd9a8";
+  ctx.fillStyle = "#fff7e6";
   ctx.font = `800 ${big ? 25 : 16}px system-ui, sans-serif`;
+  ctx.strokeStyle = "rgba(38,24,64,0.92)"; ctx.lineWidth = big ? 4 : 3; ctx.lineJoin = "round";
+  ctx.strokeText("The Wind Picks Your Route", 28, big ? 94 : 64);
   ctx.fillText("The Wind Picks Your Route", 28, big ? 94 : 64);
   if (big) { // the world's true size, in the cover's first glance
-    ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16.5px system-ui, sans-serif";
-    ctx.fillText("54s gusts flip the route · 3 regions · 8 landmarks · 18 quests · 27 gathers", 28, 120);
+    ctx.font = "800 16.5px system-ui, sans-serif";
+    const vol = "Gusts every 54s flip your route · 3 regions · 8 landmarks · 18 quests · 27 gathers";
+    pill(ctx, 20, 99, ctx.measureText(vol).width + 20, 28, "rgba(38,24,64,0.78)");
+    ctx.fillStyle = "#ffe9d6"; ctx.fillText(vol, 30, 119);
   }
   ctx.restore();
 
@@ -1444,7 +1559,7 @@ function drawHUD(ctx, W, H, s, t, view) {
   // Gust chip under the clock: warning countdown, or front passing now.
   if (s.gust.phase !== "calm") {
     const gustTxt = s.gust.phase === "warning"
-      ? `≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s — ride or gather?`
+      ? `≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s / 54s cycle — ride or gather?`
       : "≋ GUST FRONT — wind flipping!";
     ctx.font = "900 16px system-ui, sans-serif";
     const gw = ctx.measureText(gustTxt).width + 36;
@@ -1461,7 +1576,7 @@ function drawHUD(ctx, W, H, s, t, view) {
   if (view.shot !== 3) {
     const hint = windHint(s);
     const hintTxt = hint.phase === "sweep" ? "Keeper Bram: gust front passing!"
-      : `Keeper Bram: gust in ${hint.secondsToGust}s · wind to the ${hint.direction}`;
+      : `Keeper Bram: gust in ${hint.secondsToGust}s / 54s · wind to the ${hint.direction}`;
     ctx.font = "800 14.5px system-ui, sans-serif";
     const hw = ctx.measureText(hintTxt).width + 32;
     pill(ctx, 24, clockY + (s.gust.phase !== "calm" ? 92 : 46), hw, 30, "rgba(38,24,64,0.72)");
@@ -1665,18 +1780,22 @@ function drawCleanHUD(ctx, W, H, s, t, view) {
   ctx.shadowColor = "rgba(20,8,40,0.65)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3;
   ctx.fillStyle = "#fff7e6"; ctx.font = "900 40px system-ui, sans-serif";
   ctx.fillText("MOCHI POST", 28, 52);
-  ctx.fillStyle = "#ffd9a8"; ctx.font = "800 19px system-ui, sans-serif";
+  ctx.fillStyle = "#fff7e6"; ctx.font = "800 19px system-ui, sans-serif";
+  ctx.strokeStyle = "rgba(38,24,64,0.92)"; ctx.lineWidth = 3.5; ctx.lineJoin = "round";
+  ctx.strokeText("The Wind Picks Your Route", 30, 79);
   ctx.fillText("The Wind Picks Your Route", 30, 79);
   // Hybrid cover C: one small dark-gold volume line under the subtitle —
   // witness for the off-frame world, kept low-contrast so it never
   // competes with the hero -> arc -> lighthouse focal line.
-  ctx.fillStyle = "rgba(232,180,90,0.92)"; ctx.font = "800 15.5px system-ui, sans-serif";
-  ctx.fillText("54s gusts flip the route · 3 regions · 8 landmarks · 18 quests · 27 gathers", 30, 101);
+  ctx.font = "800 15.5px system-ui, sans-serif";
+  const vol = "Gusts every 54s flip your route · 3 regions · 8 landmarks · 18 quests · 27 gathers";
+  pill(ctx, 22, 82, ctx.measureText(vol).width + 18, 26, "rgba(38,24,64,0.78)");
+  ctx.fillStyle = "#ffd9a8"; ctx.fillText(vol, 31, 100);
   ctx.restore();
   pill(ctx, 28, 112, 172, 32, "rgba(38,24,64,0.78)");
   ctx.fillStyle = "#ffe9d6"; ctx.font = "800 16px system-ui, sans-serif";
   ctx.fillText(`${clockText(s)}   ★ ${s.stamps} stamps`, 44, 134);
-  const chip = `✉ Parcel → Lighthouse   ·   ≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s`;
+  const chip = `✉ Parcel → Lighthouse   ·   ≋ GUST IN ${Math.ceil(s.gust.secondsTo)}s / 54s cycle`;
   ctx.font = "900 19px system-ui, sans-serif";
   const cw2 = ctx.measureText(chip).width + 46;
   pill(ctx, W / 2 - cw2 / 2, 18, cw2, 42, "rgba(38,24,64,0.86)");
