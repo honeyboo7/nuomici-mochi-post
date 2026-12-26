@@ -1,10 +1,15 @@
-# Mochi Post: The Wind Picks Your Route — 54s gust fronts flip the fastest route mid-flight · 3-region archipelago, glide/cart/foot, 8 working landmarks, 18 quests, 27 gathers
+# Mochi Post: The Wind Picks Your Route — a 54s gust cycle flips your route mid-flight · 8 working landmarks
 
 [![make.fun · best-open-world-game-20261224-0000](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/honeyboo7/nuomici-mochi-post/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/honeyboo7/nuomici-mochi-post/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 
 GUST IN 4s — ride it (glide 14s, skips gathers) or let it pass and walk (52s, gather +4). After the front the wind flips and the card re-ranks: that glide becomes 90s. Ride or gather?
+
+**3 regions · 8 working landmarks · 18 quests · 27 gathers + gatekeepers who call the wind** — every
+landmark has a named keeper who waves and speaks (Sol opens the Sun Gate
+only in an east wind, Miri's mist melons pay double stamps, Ash launches
+your kite off Kite Roost while your cart waits parked below).
 
 In the fourth screenshot the wind has reversed after delivery and WALK
 becomes the ACTIVE route card: the best way across the world inverts with
